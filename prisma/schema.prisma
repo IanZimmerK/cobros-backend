@@ -1,0 +1,327 @@
+// TURNIX — modelo de datos (Sprint 1)
+// Toda entidad de negocio lleva businessId (tenant) y se valida en cada acceso.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  USER
+  SUPER_ADMIN
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  RECEPTIONIST
+  PROFESSIONAL
+}
+
+enum BusinessCategory {
+  BARBERSHOP
+  BEAUTY
+  HEALTH
+  STUDIO
+  SPORTS
+  OTHER
+}
+
+enum SubscriptionStatus {
+  trialing
+  active
+  past_due
+  suspended
+  canceled
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum ResourceType {
+  COURT
+  ROOM
+  EQUIPMENT
+  OTHER
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELED
+  COMPLETED
+  NO_SHOW
+}
+
+model User {
+  id           String       @id @default(uuid())
+  email        String       @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  phone        String?
+  platformRole PlatformRole @default(USER)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  memberships Membership[]
+  staff       Staff[]
+}
+
+model Business {
+  id        String           @id @default(uuid())
+  name      String
+  slug      String           @unique
+  category  BusinessCategory @default(OTHER)
+  timezone  String           @default("America/Argentina/Buenos_Aires")
+  currency  String           @default("ARS")
+  logoUrl   String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  members      Membership[]
+  invitations  Invitation[]
+  branches     Branch[]
+  staff        Staff[]
+  services     Service[]
+  resources    Resource[]
+  customers    Customer[]
+  bookings     Booking[]
+  subscription BusinessSubscription?
+  auditLogs    AuditLog[]
+}
+
+model Membership {
+  id         String     @id @default(uuid())
+  userId     String
+  businessId String
+  role       MemberRole
+  createdAt  DateTime   @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+}
+
+model Invitation {
+  id          String     @id @default(uuid())
+  businessId  String
+  email       String
+  role        MemberRole
+  token       String     @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  invitedById String
+  createdAt   DateTime   @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+}
+
+model Branch {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  address    String?
+  phone      String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  business  Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  staff     Staff[]
+  resources Resource[]
+  bookings  Booking[]
+  rules     AvailabilityRule[]
+
+  @@index([businessId])
+}
+
+model Staff {
+  id          String   @id @default(uuid())
+  businessId  String
+  branchId    String?
+  userId      String?
+  displayName String
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  business Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?            @relation(fields: [branchId], references: [id])
+  user     User?              @relation(fields: [userId], references: [id])
+  services Service[]
+  bookings Booking[]
+  rules    AvailabilityRule[]
+  blocks   TimeBlock[]
+
+  @@index([businessId])
+}
+
+model Service {
+  id              String   @id @default(uuid())
+  businessId      String
+  name            String
+  description     String?
+  durationMinutes Int
+  priceCents      Int
+  depositCents    Int      @default(0)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  staff    Staff[]
+  bookings Booking[]
+
+  @@index([businessId])
+}
+
+model Resource {
+  id         String       @id @default(uuid())
+  businessId String
+  branchId   String?
+  name       String
+  type       ResourceType @default(OTHER)
+  active     Boolean      @default(true)
+  createdAt  DateTime     @default(now())
+
+  business Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?            @relation(fields: [branchId], references: [id])
+  bookings Booking[]
+  rules    AvailabilityRule[]
+  blocks   TimeBlock[]
+
+  @@index([businessId])
+}
+
+// Franja semanal recurrente (0 = domingo). Minutos desde las 00:00 en la zona del negocio.
+model AvailabilityRule {
+  id          String  @id @default(uuid())
+  businessId  String
+  branchId    String?
+  staffId     String?
+  resourceId  String?
+  weekday     Int
+  startMinute Int
+  endMinute   Int
+
+  branch   Branch?   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  staff    Staff?    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  resource Resource? @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+}
+
+model TimeBlock {
+  id         String   @id @default(uuid())
+  businessId String
+  staffId    String?
+  resourceId String?
+  startsAt   DateTime
+  endsAt     DateTime
+  reason     String?
+
+  staff    Staff?    @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  resource Resource? @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, startsAt])
+}
+
+model Customer {
+  id         String   @id @default(uuid())
+  businessId String
+  firstName  String
+  lastName   String
+  email      String?
+  phone      String?
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@unique([businessId, email])
+  @@index([businessId])
+}
+
+// La prevención de doble reserva (Sprint 4) se completa con una exclusion
+// constraint de Postgres sobre (staffId|resourceId, tstzrange(startsAt, endsAt)).
+model Booking {
+  id         String        @id @default(uuid())
+  businessId String
+  branchId   String?
+  serviceId  String
+  staffId    String?
+  resourceId String?
+  customerId String
+  startsAt   DateTime
+  endsAt     DateTime
+  status     BookingStatus @default(PENDING)
+  notes      String?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch   Branch?   @relation(fields: [branchId], references: [id])
+  service  Service   @relation(fields: [serviceId], references: [id])
+  staff    Staff?    @relation(fields: [staffId], references: [id])
+  resource Resource? @relation(fields: [resourceId], references: [id])
+  customer Customer  @relation(fields: [customerId], references: [id])
+
+  @@index([businessId, startsAt])
+}
+
+model SubscriptionPlan {
+  id                String   @id @default(uuid())
+  code              String   @unique // starter | pro | business | enterprise
+  name              String
+  monthlyPriceCents Int
+  yearlyPriceCents  Int
+  maxStaff          Int
+  maxBranches       Int
+  maxResources      Int
+  features          String[]
+  trialDays         Int      @default(14)
+  active            Boolean  @default(true)
+
+  subscriptions BusinessSubscription[]
+}
+
+model BusinessSubscription {
+  id                 String             @id @default(uuid())
+  businessId         String             @unique
+  planId             String
+  status             SubscriptionStatus @default(trialing)
+  billingCycle       BillingCycle       @default(MONTHLY)
+  trialEndsAt        DateTime?
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  canceledAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  businessId String?
+  userId     String?
+  action     String
+  entity     String
+  entityId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+}

@@ -1,0 +1,125 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { MemberRole, User } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
+import { slugify } from '../common/slug';
+import { PrismaService } from '../prisma/prisma.service';
+import { LoginDto } from './dto/login.dto';
+import { RegisterDto } from './dto/register.dto';
+import { JwtPayload } from './jwt-payload';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jwt: JwtService,
+  ) {}
+
+  // Alta: usuario → empresa (tenant) → plan → período de prueba.
+  async register(dto: RegisterDto) {
+    const email = dto.email.toLowerCase();
+    if (await this.prisma.user.findUnique({ where: { email } })) {
+      throw new ConflictException('El email ya está registrado');
+    }
+    const plan = await this.prisma.subscriptionPlan.findUnique({
+      where: { code: dto.planCode ?? 'starter' },
+    });
+    if (!plan) throw new BadRequestException('Plan inexistente');
+
+    const slug = await this.uniqueSlug(dto.businessName);
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          firstName: dto.firstName,
+          lastName: dto.lastName,
+        },
+      });
+      await tx.business.create({
+        data: {
+          name: dto.businessName,
+          slug,
+          category: dto.category,
+          members: { create: { userId: user.id, role: MemberRole.OWNER } },
+          branches: { create: { name: 'Sucursal principal' } },
+          subscription: {
+            create: {
+              planId: plan.id,
+              status: 'trialing',
+              trialEndsAt: new Date(Date.now() + plan.trialDays * DAY_MS),
+            },
+          },
+        },
+      });
+      return user;
+    });
+    return this.session(user);
+  }
+
+  async login(dto: LoginDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { email: dto.email.toLowerCase() },
+    });
+    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+    return this.session(user);
+  }
+
+  async me(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: {
+        memberships: {
+          include: {
+            business: {
+              include: { subscription: { include: { plan: true } } },
+            },
+          },
+        },
+      },
+    });
+    return this.publicUser(user);
+  }
+
+  private async uniqueSlug(name: string) {
+    const base = slugify(name) || 'negocio';
+    let slug = base;
+    for (
+      let i = 2;
+      await this.prisma.business.findUnique({ where: { slug } });
+      i++
+    ) {
+      slug = `${base}-${i}`;
+    }
+    return slug;
+  }
+
+  private async session(user: User) {
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      platformRole: user.platformRole,
+    };
+    return {
+      accessToken: await this.jwt.signAsync(payload),
+      user: await this.me(user.id),
+    };
+  }
+
+  private publicUser<T extends User>(user: T) {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash, ...rest } = user;
+    return rest;
+  }
+}
