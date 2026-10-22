@@ -1,0 +1,245 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Booking, BookingStatus, Prisma } from '@prisma/client';
+import {
+  ACTIVE_BOOKING,
+  ScheduleService,
+  Target,
+} from '../availability/schedule.service';
+import { fitsWindows, overlaps } from '../availability/slots';
+import { localDateOf } from '../availability/zoned-time';
+import { PrismaService } from '../prisma/prisma.service';
+import { isOverlapViolation } from './booking-conflict';
+import {
+  CreateBookingDto,
+  ListBookingsQuery,
+  RescheduleBookingDto,
+  UpdateBookingStatusDto,
+} from './dto/booking.dto';
+
+const MINUTE = 60_000;
+
+const TAKEN = 'Ese horario ya no está disponible';
+
+const include = {
+  service: {
+    select: { id: true, name: true, durationMinutes: true, priceCents: true },
+  },
+  staff: { select: { id: true, displayName: true } },
+  resource: { select: { id: true, name: true } },
+  customer: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      phone: true,
+      email: true,
+    },
+  },
+} satisfies Prisma.BookingInclude;
+
+/** Transiciones de estado permitidas desde cada estado. */
+const TRANSITIONS: Record<BookingStatus, BookingStatus[]> = {
+  PENDING: [BookingStatus.CONFIRMED, BookingStatus.CANCELED],
+  CONFIRMED: [
+    BookingStatus.CANCELED,
+    BookingStatus.COMPLETED,
+    BookingStatus.NO_SHOW,
+  ],
+  CANCELED: [],
+  COMPLETED: [],
+  NO_SHOW: [],
+};
+
+@Injectable()
+export class BookingsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly schedule: ScheduleService,
+  ) {}
+
+  list(
+    businessId: string,
+    { from, to, staffId, resourceId }: ListBookingsQuery,
+  ) {
+    return this.prisma.booking.findMany({
+      where: {
+        businessId,
+        startsAt: { lt: new Date(to) },
+        endsAt: { gt: new Date(from) },
+        ...(staffId && { staffId }),
+        ...(resourceId && { resourceId }),
+      },
+      include,
+      orderBy: { startsAt: 'asc' },
+    });
+  }
+
+  async create(businessId: string, dto: CreateBookingDto) {
+    const target = await this.schedule.resolveTarget(businessId, dto);
+    const service = await this.prisma.service.findFirst({
+      where: { id: dto.serviceId, businessId, active: true },
+      include: { staff: { select: { id: true } } },
+    });
+    if (!service) throw new NotFoundException('Servicio inexistente');
+    if (
+      target.staffId &&
+      service.staff.length &&
+      !service.staff.some((s) => s.id === target.staffId)
+    ) {
+      throw new BadRequestException('El profesional no ofrece este servicio');
+    }
+
+    const interval = this.interval(dto.startsAt, service.durationMinutes);
+    await this.assertBookable(businessId, target, interval);
+    const customerId = await this.resolveCustomer(businessId, dto);
+
+    return this.guardOverlap(() =>
+      this.prisma.booking.create({
+        data: {
+          businessId,
+          ...target,
+          serviceId: service.id,
+          customerId,
+          startsAt: interval.start,
+          endsAt: interval.end,
+          status: BookingStatus.CONFIRMED,
+          notes: dto.notes,
+        },
+        include,
+      }),
+    );
+  }
+
+  async reschedule(businessId: string, id: string, dto: RescheduleBookingDto) {
+    const booking = await this.findActive(businessId, id);
+    const target =
+      dto.staffId || dto.resourceId
+        ? await this.schedule.resolveTarget(businessId, dto)
+        : ({
+            staffId: booking.staffId ?? undefined,
+            resourceId: booking.resourceId ?? undefined,
+          } as Target);
+    const duration =
+      (booking.endsAt.getTime() - booking.startsAt.getTime()) / MINUTE;
+    const interval = this.interval(dto.startsAt, duration);
+    await this.assertBookable(businessId, target, interval, booking.id);
+
+    return this.guardOverlap(() =>
+      this.prisma.booking.update({
+        where: { id },
+        data: {
+          staffId: target.staffId ?? null,
+          resourceId: target.resourceId ?? null,
+          startsAt: interval.start,
+          endsAt: interval.end,
+        },
+        include,
+      }),
+    );
+  }
+
+  async updateStatus(
+    businessId: string,
+    id: string,
+    { status }: UpdateBookingStatusDto,
+  ) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id, businessId },
+    });
+    if (!booking) throw new NotFoundException();
+    if (!TRANSITIONS[booking.status].includes(status)) {
+      throw new BadRequestException(
+        `No se puede pasar de ${booking.status} a ${status}`,
+      );
+    }
+    return this.prisma.booking.update({
+      where: { id },
+      data: { status },
+      include,
+    });
+  }
+
+  private interval(startsAt: string, durationMinutes: number) {
+    const start = new Date(startsAt);
+    if (start < new Date())
+      throw new BadRequestException('No se puede reservar en el pasado');
+    return { start, end: new Date(start.getTime() + durationMinutes * MINUTE) };
+  }
+
+  /** Validación previa amigable; la garantía final contra carreras es la constraint de Postgres. */
+  private async assertBookable(
+    businessId: string,
+    target: Target,
+    interval: { start: Date; end: Date },
+    exceptBookingId?: string,
+  ) {
+    const timeZone = await this.schedule.timezone(businessId);
+    const rules = await this.schedule.rules(businessId, target);
+    if (
+      !fitsWindows(
+        interval,
+        localDateOf(interval.start, timeZone),
+        timeZone,
+        rules,
+      )
+    ) {
+      throw new BadRequestException(
+        'El horario está fuera de la disponibilidad configurada',
+      );
+    }
+    const busy = await this.schedule.busy(
+      businessId,
+      target,
+      interval.start,
+      interval.end,
+      exceptBookingId,
+    );
+    if (busy.some((b) => overlaps(b, interval)))
+      throw new ConflictException(TAKEN);
+  }
+
+  private async resolveCustomer(businessId: string, dto: CreateBookingDto) {
+    if (dto.customerId) {
+      const found = await this.prisma.customer.count({
+        where: { id: dto.customerId, businessId },
+      });
+      if (!found) throw new NotFoundException('Cliente inexistente');
+      return dto.customerId;
+    }
+    if (!dto.customer) throw new BadRequestException('Indicá el cliente');
+    const email = dto.customer.email?.toLowerCase();
+    const customer = email
+      ? await this.prisma.customer.upsert({
+          where: { businessId_email: { businessId, email } },
+          update: {},
+          create: { ...dto.customer, email, businessId },
+        })
+      : await this.prisma.customer.create({
+          data: { ...dto.customer, businessId },
+        });
+    return customer.id;
+  }
+
+  private async findActive(businessId: string, id: string): Promise<Booking> {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id, businessId, status: { in: ACTIVE_BOOKING } },
+    });
+    if (!booking)
+      throw new NotFoundException('Reserva inexistente o no activa');
+    return booking;
+  }
+
+  private async guardOverlap<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (isOverlapViolation(error)) throw new ConflictException(TAKEN);
+      throw error;
+    }
+  }
+}

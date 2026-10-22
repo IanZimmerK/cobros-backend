@@ -251,8 +251,8 @@ model Customer {
   @@index([businessId])
 }
 
-// La prevención de doble reserva (Sprint 4) se completa con una exclusion
-// constraint de Postgres sobre (staffId|resourceId, tstzrange(startsAt, endsAt)).
+// La prevención de doble reserva (Sprint 4) se garantiza con exclusion
+// constraints de Postgres (migración 20261023000000_booking_no_overlap).
 model Booking {
   id         String        @id @default(uuid())
   businessId String
