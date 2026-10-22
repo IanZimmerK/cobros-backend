@@ -10,13 +10,18 @@ const now = new Date('2030-01-10T12:00:00Z');
 
 describe('reglas del portal', () => {
   it('abre solo con la reserva online habilitada y suscripción vigente', () => {
-    expect(portalOpen(settings, 'trialing')).toBe(true);
-    expect(portalOpen(settings, 'past_due')).toBe(true);
-    expect(portalOpen(settings, 'suspended')).toBe(false);
-    expect(portalOpen(settings, undefined)).toBe(false);
+    const sub = (
+      status: 'trialing' | 'past_due' | 'suspended' | 'active',
+      features = ['public_portal'],
+    ) => ({ status, features });
+    expect(portalOpen(settings, sub('trialing'))).toBe(true);
+    expect(portalOpen(settings, sub('past_due'))).toBe(true);
+    expect(portalOpen(settings, sub('suspended'))).toBe(false);
+    expect(portalOpen(settings, null)).toBe(false);
     expect(
-      portalOpen({ ...settings, onlineBookingEnabled: false }, 'active'),
+      portalOpen({ ...settings, onlineBookingEnabled: false }, sub('active')),
     ).toBe(false);
+    expect(portalOpen(settings, sub('active', ['bookings']))).toBe(false);
   });
 
   it('calcula la ventana de anticipación', () => {

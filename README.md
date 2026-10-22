@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–5)
+## Estado (Sprints 1–6)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -29,6 +29,8 @@ npm run start:dev             # http://localhost:4000/api
 | Reservas (S4) | `GET /businesses/:id/bookings?from&to`, `POST`, `PATCH /:bookingId/reschedule`, `PATCH /:bookingId/status` |
 | Clientes (S5) | `GET /businesses/:id/customers?q=`, `GET /:customerId` (ficha con historial y asistencia), `POST`, `PATCH` |
 | Configuración (S5) | `GET/PATCH /businesses/:id/settings` (datos públicos y reglas del portal) |
+| Planes (S6) | `GET /api/plans` (público) |
+| Mi plan (S6) | `GET /businesses/:id/subscription`, `POST …/subscription/change-plan`, `POST …/cancel`, `POST …/resume` |
 | Portal público (S5) | `GET /public/businesses/:slug`, `GET …/availability`, `POST …/bookings` · `GET /public/bookings/:token`, `POST …/cancel`, `POST …/reschedule` |
 
 Todas las rutas `/api/businesses/:businessId/...` pasan por `JwtAuthGuard` + `TenantGuard`:
@@ -56,9 +58,29 @@ que le permite al cliente ver, cancelar o reprogramar su turno.
 - Límite de pedidos por IP (`@nestjs/throttler`): 10 escrituras por minuto.
 - Los slugs que coinciden con rutas del frontend (`panel`, `login`, `reserva`…) están reservados.
 
+### Suscripciones y control de acceso por plan
+
+Ciclo de vida ([lifecycle.ts](src/subscriptions/lifecycle.ts)):
+
+| Estado | Cómo se llega | Qué puede hacer el negocio |
+| --- | --- | --- |
+| `trialing` | al registrarse (días de prueba del plan) | todo, dentro de los cupos del plan |
+| `active` | pago confirmado (Sprint 7) | todo |
+| `past_due` | fin de la prueba o del período sin pago | todo (período de gracia, `SUBSCRIPTION_GRACE_DAYS`, 7 por defecto) |
+| `suspended` | fin de la gracia sin pago | **solo lectura**: consultar y exportar; escribir responde `402` y el portal no toma reservas |
+| `canceled` | fin del período con cancelación programada | solo lectura |
+
+- Las transiciones vencidas se aplican al acceder a la empresa y en un barrido cada hora;
+  cada cambio queda en `BillingEvent`.
+- **Cupos**: sucursales, profesionales, recursos y usuarios (las invitaciones pendientes cuentan).
+- **Funciones**: `@RequiresFeature('reports')` en un endpoint exige que el plan la incluya.
+- **Cambio de plan**: en prueba se aplica en el momento; con plan pago, bajar se programa para la
+  renovación y subir requiere pago (Sprint 7). No se puede bajar a un plan cuyos cupos ya se superan.
+- **Cancelación**: se programa para el fin de la prueba/período y se puede revertir hasta entonces.
+
 ## Próximos sprints
 
-- **S6–S7** suscripciones y cobro recurrente · **S8** Mercado Pago OAuth por empresa.
+- **S7** cobro recurrente de suscripciones, webhooks de facturación · **S8** Mercado Pago OAuth por empresa.
 
 ## Tests
 

@@ -300,9 +300,14 @@ model SubscriptionPlan {
   id                String   @id @default(uuid())
   code              String   @unique // starter | pro | business | enterprise
   name              String
+  // Orden de los planes de menor a mayor; define qué es subir o bajar de plan
+  // (el precio no sirve: Enterprise es a medida y figura en 0).
+  tier              Int      @default(0)
   monthlyPriceCents Int
   yearlyPriceCents  Int
   maxStaff          Int
+  // Usuarios del panel (dueño incluido) que la empresa puede tener.
+  maxMembers        Int      @default(3)
   maxBranches       Int
   maxResources      Int
   features          String[]
@@ -310,6 +315,7 @@ model SubscriptionPlan {
   active            Boolean  @default(true)
 
   subscriptions BusinessSubscription[]
+  scheduledFor  BusinessSubscription[] @relation("ScheduledPlan")
 }
 
 model BusinessSubscription {
@@ -322,11 +328,34 @@ model BusinessSubscription {
   currentPeriodStart DateTime?
   currentPeriodEnd   DateTime?
   canceledAt         DateTime?
+  // Al terminar la prueba o el período en curso, pasa a canceled en vez de renovar.
+  cancelAtPeriodEnd  Boolean            @default(false)
+  // Cambio a un plan menor que se aplica al renovar (sin cobro de por medio).
+  scheduledPlanId    String?
+  suspendedAt        DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+  business      Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan  @relation(fields: [planId], references: [id])
+  scheduledPlan SubscriptionPlan? @relation("ScheduledPlan", fields: [scheduledPlanId], references: [id])
+  events        BillingEvent[]
+}
+
+// Historial de la suscripción: cambios de estado, de plan, cancelaciones.
+model BillingEvent {
+  id             String              @id @default(uuid())
+  subscriptionId String
+  type           String // status_changed | plan_changed | plan_scheduled | cancel_requested | cancel_reverted
+  fromStatus     SubscriptionStatus?
+  toStatus       SubscriptionStatus?
+  metadata       Json?
+  actorUserId    String?
+  createdAt      DateTime            @default(now())
+
+  subscription BusinessSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
 }
 
 model AuditLog {

@@ -7,13 +7,23 @@ import {
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { isReadOnly } from '../subscriptions/lifecycle';
+import { PlanLimitsService } from '../subscriptions/plan-limits.service';
+import {
+  PaymentRequiredException,
+  SubscriptionsService,
+} from '../subscriptions/subscriptions.service';
 import { AcceptInvitationDto, CreateInvitationDto } from './dto/invitation.dto';
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class InvitationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly limits: PlanLimitsService,
+    private readonly subscriptions: SubscriptionsService,
+  ) {}
 
   list(businessId: string) {
     return this.prisma.invitation.findMany({
@@ -53,6 +63,7 @@ export class InvitationsService {
       where: { businessId, user: { email } },
     });
     if (existing) throw new ConflictException('Ya es miembro de la empresa');
+    await this.limits.assertCanCreate(businessId, 'member');
 
     return this.prisma.invitation.create({
       data: {
@@ -83,6 +94,12 @@ export class InvitationsService {
       invitation.expiresAt < new Date()
     ) {
       throw new NotFoundException('Invitación inválida o vencida');
+    }
+    const { status } = await this.subscriptions.current(invitation.businessId);
+    if (isReadOnly(status)) {
+      throw new PaymentRequiredException(
+        'La empresa que te invitó no tiene una suscripción vigente.',
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {

@@ -8,7 +8,14 @@ import { AvailabilityService } from '../availability/availability.service';
 import { SlotsQuery } from '../availability/dto/availability.dto';
 import { BookingsService } from '../bookings/bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { bookingWindow, canSelfManage, portalOpen } from './booking-rules';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import {
+  bookingWindow,
+  canSelfManage,
+  portalOpen,
+  type PortalSettings,
+  type PortalSubscription,
+} from './booking-rules';
 import { PublicBookingDto, PublicRescheduleDto } from './dto/public.dto';
 
 const businessSelect = {
@@ -26,7 +33,6 @@ const businessSelect = {
   minAdvanceMinutes: true,
   maxAdvanceDays: true,
   cancellationWindowMinutes: true,
-  subscription: { select: { status: true } },
 } as const;
 
 /**
@@ -39,6 +45,7 @@ export class PublicService {
     private readonly prisma: PrismaService,
     private readonly availability: AvailabilityService,
     private readonly bookings: BookingsService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   async profile(slug: string) {
@@ -163,14 +170,16 @@ export class PublicService {
     return this.getByToken(token);
   }
 
-  private isOpen(business: {
-    onlineBookingEnabled: boolean;
-    minAdvanceMinutes: number;
-    maxAdvanceDays: number;
-    cancellationWindowMinutes: number;
-    subscription: { status: Parameters<typeof portalOpen>[1] } | null;
-  }) {
-    return portalOpen(business, business.subscription?.status);
+  private isOpen(
+    business: PortalSettings & { subscription: PortalSubscription },
+  ) {
+    return portalOpen(business, business.subscription);
+  }
+
+  /** Agrega el estado de la suscripción al día (aplicando vencimientos pendientes). */
+  private async withSubscription<T extends { id: string }>(business: T) {
+    const { status, plan } = await this.subscriptions.current(business.id);
+    return { ...business, subscription: { status, features: plan.features } };
   }
 
   private canManage(
@@ -189,7 +198,7 @@ export class PublicService {
       select: businessSelect,
     });
     if (!business) throw new NotFoundException('Negocio inexistente');
-    return business;
+    return this.withSubscription(business);
   }
 
   private async openBusiness(slug: string) {
@@ -214,7 +223,10 @@ export class PublicService {
       },
     });
     if (!booking) throw new NotFoundException('Reserva inexistente');
-    return { booking, business: booking.business };
+    return {
+      booking,
+      business: await this.withSubscription(booking.business),
+    };
   }
 
   private async manageable(token: string) {

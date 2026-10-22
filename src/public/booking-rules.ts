@@ -1,4 +1,5 @@
 import { SubscriptionStatus } from '@prisma/client';
+import { isReadOnly } from '../subscriptions/lifecycle';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -10,14 +11,25 @@ export interface PortalSettings {
   cancellationWindowMinutes: number;
 }
 
-const CLOSED: SubscriptionStatus[] = ['suspended', 'canceled'];
+export interface PortalSubscription {
+  status: SubscriptionStatus;
+  features: string[];
+}
 
-/** El portal acepta reservas si el negocio lo habilitó y su suscripción no está cortada. */
+/**
+ * El portal acepta reservas si el negocio lo habilitó, su plan incluye el portal
+ * y su suscripción no está suspendida ni cancelada.
+ */
 export function portalOpen(
   settings: PortalSettings,
-  status: SubscriptionStatus | undefined,
+  subscription: PortalSubscription | null,
 ): boolean {
-  return settings.onlineBookingEnabled && !!status && !CLOSED.includes(status);
+  return (
+    settings.onlineBookingEnabled &&
+    !!subscription &&
+    !isReadOnly(subscription.status) &&
+    subscription.features.includes('public_portal')
+  );
 }
 
 /** Rango de inicios de turno que un cliente puede elegir desde el portal. */

@@ -9,6 +9,7 @@ import { MemberRole, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { JwtPayload } from './jwt-payload';
@@ -20,6 +21,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly subscriptions: SubscriptionsService,
   ) {}
 
   // Alta: usuario → empresa (tenant) → plan → período de prueba.
@@ -77,6 +79,14 @@ export class AuthService {
   }
 
   async me(userId: string) {
+    // Aplica vencimientos pendientes para que el panel muestre el estado real.
+    const memberships = await this.prisma.membership.findMany({
+      where: { userId },
+      select: { businessId: true },
+    });
+    await Promise.all(
+      memberships.map((m) => this.subscriptions.current(m.businessId)),
+    );
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       include: {

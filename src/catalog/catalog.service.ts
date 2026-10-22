@@ -10,7 +10,7 @@ import {
   UpdateServiceDto,
   UpdateStaffDto,
 } from './dto/catalog.dto';
-import { PlanLimitsService } from './plan-limits.service';
+import { PlanLimitsService } from '../subscriptions/plan-limits.service';
 
 /** Todas las consultas filtran por businessId: nunca se accede a otro tenant. */
 @Injectable()
