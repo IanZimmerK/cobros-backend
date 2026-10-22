@@ -31,6 +31,6 @@ export class RegisterDto {
   category?: BusinessCategory;
 
   @IsOptional()
-  @IsIn(['starter', 'pro', 'business', 'enterprise'])
+  @IsIn(['starter', 'pro', 'business'])
   planCode?: string;
 }

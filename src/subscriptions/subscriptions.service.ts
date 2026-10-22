@@ -19,6 +19,10 @@ import {
   PlanLimitsService,
 } from './plan-limits.service';
 
+/** Los planes con precio a medida (0) se contratan con ventas, no desde el panel. */
+export const isSelfServe = (plan: { monthlyPriceCents: number }) =>
+  plan.monthlyPriceCents > 0;
+
 const withPlans = {
   plan: true,
   scheduledPlan: { select: { code: true, name: true } },
@@ -195,6 +199,11 @@ export class SubscriptionsService {
       where: { code: dto.planCode, active: true },
     });
     if (!target) throw new NotFoundException('Plan inexistente');
+    if (!isSelfServe(target)) {
+      throw new BadRequestException(
+        `El plan ${target.name} se contrata con nuestro equipo comercial.`,
+      );
+    }
     if (target.id === sub.planId && !sub.scheduledPlanId) {
       throw new BadRequestException('Ya estás en ese plan');
     }

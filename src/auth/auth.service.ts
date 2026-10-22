@@ -9,7 +9,10 @@ import { MemberRole, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
-import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import {
+  isSelfServe,
+  SubscriptionsService,
+} from '../subscriptions/subscriptions.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { JwtPayload } from './jwt-payload';
@@ -33,7 +36,9 @@ export class AuthService {
     const plan = await this.prisma.subscriptionPlan.findUnique({
       where: { code: dto.planCode ?? 'starter' },
     });
-    if (!plan) throw new BadRequestException('Plan inexistente');
+    if (!plan || !isSelfServe(plan)) {
+      throw new BadRequestException('Plan inexistente');
+    }
 
     const slug = await this.uniqueSlug(dto.businessName);
     const passwordHash = await bcrypt.hash(dto.password, 10);
