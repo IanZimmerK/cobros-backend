@@ -3,6 +3,7 @@ import {
   ConflictException,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -10,6 +11,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
+import {
+  BILLING_PROVIDER,
+  type BillingProvider,
+} from '../billing/providers/billing-provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChangePlanDto } from './dto/subscription.dto';
 import { graceEndsAt, isReadOnly, periodEnd, settle } from './lifecycle';
@@ -51,6 +56,7 @@ export class SubscriptionsService {
     private readonly prisma: PrismaService,
     private readonly limits: PlanLimitsService,
     config: ConfigService,
+    @Inject(BILLING_PROVIDER) private readonly provider: BillingProvider,
   ) {
     this.graceDays = Number(config.get('SUBSCRIPTION_GRACE_DAYS', 7));
   }
@@ -124,6 +130,19 @@ export class SubscriptionsService {
       });
     });
     this.logger.log(`Suscripción ${sub.id}: ${sub.status} → ${updated.status}`);
+    if (updated.status === 'canceled' && updated.providerSubscriptionId) {
+      // Fin de la suscripción: se da de baja el débito automático.
+      await this.provider
+        .setStatus(updated.providerSubscriptionId, 'cancelled')
+        .catch((e: Error) =>
+          this.logger.warn(`No se pudo cancelar el débito: ${e.message}`),
+        );
+      return this.prisma.businessSubscription.update({
+        where: { id: sub.id },
+        data: { providerSubscriptionId: null },
+        include: withPlans,
+      });
+    }
     return updated;
   }
 
@@ -141,15 +160,41 @@ export class SubscriptionsService {
     }
   }
 
-  /** Pantalla "Mi plan": plan, estado, fechas, uso de cupos e historial. */
+  /** Pantalla "Mi plan": plan, estado, fechas, uso, medio de pago, comprobantes e historial. */
   async summary(businessId: string) {
     const sub = await this.current(businessId);
-    const [usage, events] = await Promise.all([
+    const [usage, events, invoices, pendingCheckout] = await Promise.all([
       this.limits.usage(businessId),
       this.prisma.billingEvent.findMany({
         where: { subscriptionId: sub.id },
         orderBy: { createdAt: 'desc' },
         take: 20,
+      }),
+      this.prisma.subscriptionInvoice.findMany({
+        where: { subscriptionId: sub.id },
+        select: {
+          id: true,
+          status: true,
+          amountCents: true,
+          currency: true,
+          periodStart: true,
+          periodEnd: true,
+          paidAt: true,
+          failureReason: true,
+          createdAt: true,
+          plan: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 24,
+      }),
+      this.prisma.subscriptionCheckout.findFirst({
+        where: {
+          subscriptionId: sub.id,
+          status: 'PENDING',
+          createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+        },
+        select: { id: true, checkoutUrl: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
       }),
     ]);
     return {
@@ -163,6 +208,11 @@ export class SubscriptionsService {
         sub.status === 'past_due' ? graceEndsAt(sub, this.graceDays) : null,
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
       scheduledPlan: sub.scheduledPlan,
+      paymentMethod: sub.providerSubscriptionId
+        ? { provider: sub.billingProvider }
+        : null,
+      pendingCheckout,
+      invoices,
       plan: {
         code: sub.plan.code,
         name: sub.plan.name,
@@ -181,8 +231,9 @@ export class SubscriptionsService {
 
   /**
    * Cambio de plan. Durante la prueba se aplica en el momento. Con un plan pago,
-   * bajar de plan se programa para la renovación y subir requiere un pago
-   * confirmado (cobro recurrente, Sprint 7).
+   * bajar de plan se programa para la renovación (el próximo débito ya sale con
+   * el precio nuevo) y subir se hace con un checkout: el plan cambia cuando el
+   * proveedor confirma el pago.
    */
   async changePlan(
     businessId: string,
@@ -224,6 +275,8 @@ export class SubscriptionsService {
 
     if (sub.status === 'trialing' || target.id === sub.planId) {
       // En prueba se cambia en el momento; volver al plan actual descarta un cambio programado.
+      const cycle = dto.billingCycle ?? sub.billingCycle;
+      await this.syncDebitAmount(sub, target, cycle);
       await this.record(
         sub.id,
         actorUserId,
@@ -239,6 +292,7 @@ export class SubscriptionsService {
         },
       );
     } else if (target.tier < sub.plan.tier) {
+      await this.syncDebitAmount(sub, target, sub.billingCycle);
       await this.record(
         sub.id,
         actorUserId,
@@ -252,7 +306,7 @@ export class SubscriptionsService {
       );
     } else {
       throw new PaymentRequiredException(
-        'Pasar a un plan superior requiere el pago de la diferencia. Esta opción se habilita con el cobro de suscripciones.',
+        'Para subir de plan iniciá el pago del nuevo plan: el cambio se aplica cuando se confirma.',
       );
     }
     return this.summary(businessId);
@@ -264,6 +318,10 @@ export class SubscriptionsService {
       throw new BadRequestException('La suscripción ya no está vigente');
     if (sub.cancelAtPeriodEnd)
       throw new BadRequestException('La cancelación ya está programada');
+    // Se pausa el débito: si el dueño se arrepiente, se reanuda sin volver a cargar la tarjeta.
+    if (sub.providerSubscriptionId) {
+      await this.provider.setStatus(sub.providerSubscriptionId, 'paused');
+    }
     await this.record(
       sub.id,
       actorUserId,
@@ -283,6 +341,9 @@ export class SubscriptionsService {
         'No hay una cancelación pendiente para revertir',
       );
     }
+    if (sub.providerSubscriptionId) {
+      await this.provider.setStatus(sub.providerSubscriptionId, 'authorized');
+    }
     await this.record(
       sub.id,
       actorUserId,
@@ -291,6 +352,19 @@ export class SubscriptionsService {
       { cancelAtPeriodEnd: false },
     );
     return this.summary(businessId);
+  }
+
+  /** Ajusta el monto del débito vigente al precio del plan (si hay débito). */
+  private async syncDebitAmount(
+    sub: CurrentSubscription,
+    plan: { monthlyPriceCents: number; yearlyPriceCents: number },
+    cycle: CurrentSubscription['billingCycle'],
+  ) {
+    if (!sub.providerSubscriptionId) return;
+    await this.provider.updateAmount(
+      sub.providerSubscriptionId,
+      cycle === 'YEARLY' ? plan.yearlyPriceCents : plan.monthlyPriceCents,
+    );
   }
 
   private record(

@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–6)
+## Estado (Sprints 1–7)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -30,7 +30,9 @@ npm run start:dev             # http://localhost:4000/api
 | Clientes (S5) | `GET /businesses/:id/customers?q=`, `GET /:customerId` (ficha con historial y asistencia), `POST`, `PATCH` |
 | Configuración (S5) | `GET/PATCH /businesses/:id/settings` (datos públicos y reglas del portal) |
 | Planes (S6) | `GET /api/plans` (público) |
-| Mi plan (S6) | `GET /businesses/:id/subscription`, `POST …/subscription/change-plan`, `POST …/cancel`, `POST …/resume` |
+| Mi plan (S6–S7) | `GET /businesses/:id/subscription` (incluye medio de pago y comprobantes), `POST …/subscription/change-plan`, `POST …/cancel`, `POST …/resume` |
+| Cobro (S7) | `POST /businesses/:id/subscription/checkout` · `POST /webhooks/billing/:provider` |
+| Simulador (S7, solo `BILLING_PROVIDER=fake`) | `GET /dev/billing/checkouts/:id`, `POST …/authorize`, `POST /dev/billing/subscriptions/:id/charge`, `POST /dev/billing/payments/:id/refund` |
 | Portal público (S5) | `GET /public/businesses/:slug`, `GET …/availability`, `POST …/bookings` · `GET /public/bookings/:token`, `POST …/cancel`, `POST …/reschedule` |
 
 Todas las rutas `/api/businesses/:businessId/...` pasan por `JwtAuthGuard` + `TenantGuard`:
@@ -65,7 +67,7 @@ Ciclo de vida ([lifecycle.ts](src/subscriptions/lifecycle.ts)):
 | Estado | Cómo se llega | Qué puede hacer el negocio |
 | --- | --- | --- |
 | `trialing` | al registrarse (días de prueba del plan) | todo, dentro de los cupos del plan |
-| `active` | pago confirmado (Sprint 7) | todo |
+| `active` | cobro aprobado y confirmado por webhook | todo |
 | `past_due` | fin de la prueba o del período sin pago | todo (período de gracia, `SUBSCRIPTION_GRACE_DAYS`, 7 por defecto) |
 | `suspended` | fin de la gracia sin pago | **solo lectura**: consultar y exportar; escribir responde `402` y el portal no toma reservas |
 | `canceled` | fin del período con cancelación programada | solo lectura |
@@ -75,12 +77,44 @@ Ciclo de vida ([lifecycle.ts](src/subscriptions/lifecycle.ts)):
 - **Cupos**: sucursales, profesionales, recursos y usuarios (las invitaciones pendientes cuentan).
 - **Funciones**: `@RequiresFeature('reports')` en un endpoint exige que el plan la incluya.
 - **Cambio de plan**: en prueba se aplica en el momento; con plan pago, bajar se programa para la
-  renovación y subir requiere pago (Sprint 7). No se puede bajar a un plan cuyos cupos ya se superan.
-- **Cancelación**: se programa para el fin de la prueba/período y se puede revertir hasta entonces.
+  renovación (el próximo débito ya sale con el precio nuevo) y subir se hace con un checkout. No se puede
+  bajar a un plan cuyos cupos ya se superan.
+- **Cancelación**: se programa para el fin de la prueba/período (el débito queda pausado) y se puede
+  revertir hasta entonces.
+
+### Cobro recurrente de la suscripción (flujo A)
+
+La empresa le paga a TURNIX con débito automático (preapproval de Mercado Pago) en la **cuenta cobradora de
+TURNIX**, separada de las cuentas de los comercios (Sprint 8).
+
+1. **Checkout** (`POST …/subscription/checkout`): crea el débito y devuelve la URL donde el dueño autoriza.
+   El primer cobro es al terminar la prueba, al vencer lo ya pago (cambio de tarjeta) o en el momento
+   (subida de plan, regularizar una deuda o volver después de cancelar).
+2. **Confirmación solo por servidor**: el plan y el estado cambian cuando llega el webhook y se vuelve a
+   consultar el recurso en el proveedor. La vuelta del navegador no cambia nada.
+3. **Webhooks**: firma validada (HMAC de Mercado Pago, con ventana anti-replay), registro en `WebhookEvent`
+   con clave única (un duplicado no se reprocesa), reintento de los fallidos cada 5 minutos y `500` al
+   proveedor para que también reintente.
+4. **Conciliación**: un comprobante por pago (`providerPaymentId` único), la fila de la suscripción se
+   bloquea mientras se procesa y un webhook tardío no puede "desaprobar" un cobro. Una renovación continúa
+   donde terminó el período anterior.
+5. Al adoptar un débito nuevo se cancela el anterior; si falla el primer cobro de un débito nuevo, se cancela.
+
+Simplificación conocida: al subir de plan el nuevo período empieza el día del pago y no se prorratea lo
+que quedaba del plan anterior.
+
+**Desarrollo**: con `BILLING_PROVIDER=fake` (por defecto) el simulador guarda todo en memoria y notifica
+al webhook por HTTP y con firma, igual que el proveedor real. El frontend tiene la pantalla
+`/simulador-pago/:id`. No se puede usar en producción.
+
+**Mercado Pago** (`BILLING_PROVIDER=mercadopago`, `MP_ACCESS_TOKEN`, `MP_WEBHOOK_SECRET`): configurar la URL
+de notificaciones `https://<api>/api/webhooks/billing/mercadopago` con los tópicos de suscripciones.
+⚠️ Pendiente de validar en sandbox con credenciales reales: estados de `authorized_payments`, montos anuales
+y disponibilidad del producto para la cuenta (ver punto 12 del plan maestro).
 
 ## Próximos sprints
 
-- **S7** cobro recurrente de suscripciones, webhooks de facturación · **S8** Mercado Pago OAuth por empresa.
+**S8** Mercado Pago OAuth por empresa.
 
 ## Tests
 

@@ -44,6 +44,26 @@ enum BillingCycle {
   YEARLY
 }
 
+enum CheckoutStatus {
+  PENDING // creado, el dueño todavía no autorizó el pago
+  AUTHORIZED // el proveedor confirmó el medio de pago
+  CANCELED
+  EXPIRED // reemplazado por otro checkout antes de autorizarse
+}
+
+enum InvoiceStatus {
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
 enum ResourceType {
   COURT
   ROOM
@@ -316,30 +336,104 @@ model SubscriptionPlan {
 
   subscriptions BusinessSubscription[]
   scheduledFor  BusinessSubscription[] @relation("ScheduledPlan")
+  checkouts     SubscriptionCheckout[]
+  invoices      SubscriptionInvoice[]
 }
 
 model BusinessSubscription {
-  id                 String             @id @default(uuid())
-  businessId         String             @unique
-  planId             String
-  status             SubscriptionStatus @default(trialing)
-  billingCycle       BillingCycle       @default(MONTHLY)
-  trialEndsAt        DateTime?
-  currentPeriodStart DateTime?
-  currentPeriodEnd   DateTime?
-  canceledAt         DateTime?
+  id                     String             @id @default(uuid())
+  businessId             String             @unique
+  planId                 String
+  status                 SubscriptionStatus @default(trialing)
+  billingCycle           BillingCycle       @default(MONTHLY)
+  trialEndsAt            DateTime?
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  canceledAt             DateTime?
   // Al terminar la prueba o el período en curso, pasa a canceled en vez de renovar.
-  cancelAtPeriodEnd  Boolean            @default(false)
+  cancelAtPeriodEnd      Boolean            @default(false)
   // Cambio a un plan menor que se aplica al renovar (sin cobro de por medio).
-  scheduledPlanId    String?
-  suspendedAt        DateTime?
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  scheduledPlanId        String?
+  suspendedAt            DateTime?
+  // Débito automático vigente en el proveedor de cobro (preapproval de Mercado Pago).
+  billingProvider        String?
+  providerSubscriptionId String?            @unique
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
 
-  business      Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  plan          SubscriptionPlan  @relation(fields: [planId], references: [id])
-  scheduledPlan SubscriptionPlan? @relation("ScheduledPlan", fields: [scheduledPlanId], references: [id])
+  business      Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan       @relation(fields: [planId], references: [id])
+  scheduledPlan SubscriptionPlan?      @relation("ScheduledPlan", fields: [scheduledPlanId], references: [id])
   events        BillingEvent[]
+  checkouts     SubscriptionCheckout[]
+  invoices      SubscriptionInvoice[]
+}
+
+// Alta de un débito automático en el proveedor: primera suscripción, cambio de
+// medio de pago, subida de plan o regularización de una deuda.
+model SubscriptionCheckout {
+  id                     String         @id @default(uuid())
+  subscriptionId         String
+  planId                 String
+  billingCycle           BillingCycle
+  amountCents            Int
+  currency               String
+  provider               String
+  providerSubscriptionId String?        @unique
+  checkoutUrl            String?
+  // Primer cobro: la fecha de fin de la prueba o del período ya pago, o ahora.
+  startsAt               DateTime
+  status                 CheckoutStatus @default(PENDING)
+  createdById            String?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  subscription BusinessSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan     @relation(fields: [planId], references: [id])
+
+  @@index([subscriptionId, createdAt])
+}
+
+// Comprobante de cada cobro de la suscripción TURNIX (aprobado, rechazado o devuelto).
+model SubscriptionInvoice {
+  id                String        @id @default(uuid())
+  subscriptionId    String
+  planId            String
+  provider          String
+  providerPaymentId String        @unique
+  amountCents       Int
+  currency          String
+  status            InvoiceStatus
+  failureReason     String?
+  periodStart       DateTime?
+  periodEnd         DateTime?
+  paidAt            DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  subscription BusinessSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan     @relation(fields: [planId], references: [id])
+
+  @@index([subscriptionId, createdAt])
+}
+
+// Notificaciones recibidas de proveedores. eventKey es único: un webhook
+// duplicado no se procesa dos veces; los fallidos se reintentan.
+model WebhookEvent {
+  id          String        @id @default(uuid())
+  provider    String
+  eventKey    String
+  topic       String
+  resourceId  String
+  payload     Json
+  status      WebhookStatus @default(RECEIVED)
+  attempts    Int           @default(0)
+  lastError   String?
+  receivedAt  DateTime      @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, eventKey])
+  @@index([status, receivedAt])
 }
 
 // Historial de la suscripción: cambios de estado, de plan, cancelaciones.
