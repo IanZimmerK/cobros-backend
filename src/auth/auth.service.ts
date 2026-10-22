@@ -7,7 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { MemberRole, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { slugify } from '../common/slug';
+import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -94,9 +94,9 @@ export class AuthService {
 
   private async uniqueSlug(name: string) {
     const base = slugify(name) || 'negocio';
-    let slug = base;
+    let slug = RESERVED_SLUGS.has(base) ? `${base}-2` : base;
     for (
-      let i = 2;
+      let i = RESERVED_SLUGS.has(base) ? 3 : 2;
       await this.prisma.business.findUnique({ where: { slug } });
       i++
     ) {

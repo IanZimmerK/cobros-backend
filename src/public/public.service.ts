@@ -1,0 +1,229 @@
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { BookingSource, BookingStatus } from '@prisma/client';
+import { AvailabilityService } from '../availability/availability.service';
+import { SlotsQuery } from '../availability/dto/availability.dto';
+import { BookingsService } from '../bookings/bookings.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { bookingWindow, canSelfManage, portalOpen } from './booking-rules';
+import { PublicBookingDto, PublicRescheduleDto } from './dto/public.dto';
+
+const businessSelect = {
+  id: true,
+  name: true,
+  slug: true,
+  category: true,
+  description: true,
+  phone: true,
+  address: true,
+  logoUrl: true,
+  timezone: true,
+  currency: true,
+  onlineBookingEnabled: true,
+  minAdvanceMinutes: true,
+  maxAdvanceDays: true,
+  cancellationWindowMinutes: true,
+  subscription: { select: { status: true } },
+} as const;
+
+/**
+ * Portal público de reservas: sin autenticación, identificado por el slug del
+ * negocio o por el token privado de cada reserva. Solo expone datos públicos.
+ */
+@Injectable()
+export class PublicService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly availability: AvailabilityService,
+    private readonly bookings: BookingsService,
+  ) {}
+
+  async profile(slug: string) {
+    const business = await this.findBusiness(slug);
+    const where = { businessId: business.id, active: true };
+    // Solo se ofrecen profesionales y recursos que tienen horario cargado.
+    const hasRules = { rules: { some: {} } };
+    const [services, staff, resources] = await Promise.all([
+      this.prisma.service.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          durationMinutes: true,
+          priceCents: true,
+          depositCents: true,
+          staff: { where: { active: true }, select: { id: true } },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.staff.findMany({
+        where: { ...where, ...hasRules },
+        select: { id: true, displayName: true },
+        orderBy: { displayName: 'asc' },
+      }),
+      this.prisma.resource.findMany({
+        where: { ...where, ...hasRules },
+        select: { id: true, name: true, type: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    return {
+      business: {
+        name: business.name,
+        slug: business.slug,
+        category: business.category,
+        description: business.description,
+        phone: business.phone,
+        address: business.address,
+        logoUrl: business.logoUrl,
+        timezone: business.timezone,
+        currency: business.currency,
+        minAdvanceMinutes: business.minAdvanceMinutes,
+        maxAdvanceDays: business.maxAdvanceDays,
+        cancellationWindowMinutes: business.cancellationWindowMinutes,
+        open: this.isOpen(business),
+      },
+      services: services.map(({ staff: s, ...rest }) => ({
+        ...rest,
+        staffIds: s.map((x) => x.id),
+      })),
+      staff,
+      resources,
+    };
+  }
+
+  async slots(slug: string, query: SlotsQuery) {
+    const business = await this.openBusiness(slug);
+    return this.availability.slots(
+      business.id,
+      { ...query, stepMinutes: undefined },
+      bookingWindow(business),
+    );
+  }
+
+  async book(slug: string, { customer, ...dto }: PublicBookingDto) {
+    const business = await this.openBusiness(slug);
+    const booking = await this.bookings.create(
+      business.id,
+      { ...dto, customer },
+      { source: BookingSource.PORTAL, window: bookingWindow(business) },
+    );
+    return { manageToken: booking.manageToken! };
+  }
+
+  async getByToken(token: string) {
+    const { booking, business } = await this.findByToken(token);
+    return {
+      id: booking.id,
+      status: booking.status,
+      startsAt: booking.startsAt,
+      endsAt: booking.endsAt,
+      service: booking.service,
+      staff: booking.staff,
+      resource: booking.resource,
+      customer: { firstName: booking.customer.firstName },
+      business: {
+        name: business.name,
+        slug: business.slug,
+        timezone: business.timezone,
+        phone: business.phone,
+        address: business.address,
+        cancellationWindowMinutes: business.cancellationWindowMinutes,
+        maxAdvanceDays: business.maxAdvanceDays,
+      },
+      canManage: this.canManage(booking, business),
+    };
+  }
+
+  async cancelByToken(token: string) {
+    const { booking, business } = await this.manageable(token);
+    await this.bookings.updateStatus(business.id, booking.id, {
+      status: BookingStatus.CANCELED,
+    });
+    return this.getByToken(token);
+  }
+
+  async rescheduleByToken(token: string, dto: PublicRescheduleDto) {
+    const { booking, business } = await this.manageable(token);
+    if (!this.isOpen(business)) {
+      throw new ForbiddenException(
+        'El negocio no está tomando reservas online',
+      );
+    }
+    await this.bookings.reschedule(
+      business.id,
+      booking.id,
+      dto,
+      bookingWindow(business),
+    );
+    return this.getByToken(token);
+  }
+
+  private isOpen(business: {
+    onlineBookingEnabled: boolean;
+    minAdvanceMinutes: number;
+    maxAdvanceDays: number;
+    cancellationWindowMinutes: number;
+    subscription: { status: Parameters<typeof portalOpen>[1] } | null;
+  }) {
+    return portalOpen(business, business.subscription?.status);
+  }
+
+  private canManage(
+    booking: { status: BookingStatus; startsAt: Date },
+    business: Parameters<typeof canSelfManage>[0],
+  ) {
+    const active =
+      booking.status === BookingStatus.PENDING ||
+      booking.status === BookingStatus.CONFIRMED;
+    return active && canSelfManage(business, booking.startsAt);
+  }
+
+  private async findBusiness(slug: string) {
+    const business = await this.prisma.business.findUnique({
+      where: { slug },
+      select: businessSelect,
+    });
+    if (!business) throw new NotFoundException('Negocio inexistente');
+    return business;
+  }
+
+  private async openBusiness(slug: string) {
+    const business = await this.findBusiness(slug);
+    if (!this.isOpen(business)) {
+      throw new ForbiddenException(
+        'El negocio no está tomando reservas online',
+      );
+    }
+    return business;
+  }
+
+  private async findByToken(token: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { manageToken: token },
+      include: {
+        service: { select: { id: true, name: true, durationMinutes: true } },
+        staff: { select: { id: true, displayName: true } },
+        resource: { select: { id: true, name: true } },
+        customer: { select: { firstName: true } },
+        business: { select: businessSelect },
+      },
+    });
+    if (!booking) throw new NotFoundException('Reserva inexistente');
+    return { booking, business: booking.business };
+  }
+
+  private async manageable(token: string) {
+    const found = await this.findByToken(token);
+    if (!this.canManage(found.booking, found.business)) {
+      throw new ForbiddenException(
+        'Este turno ya no se puede modificar online. Comunicate con el negocio.',
+      );
+    }
+    return found;
+  }
+}

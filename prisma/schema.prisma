@@ -51,6 +51,11 @@ enum ResourceType {
   OTHER
 }
 
+enum BookingSource {
+  PANEL
+  PORTAL
+}
+
 enum BookingStatus {
   PENDING
   CONFIRMED
@@ -84,6 +89,16 @@ model Business {
   logoUrl   String?
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
+
+  // Datos públicos y reglas del portal de reservas (Sprint 5)
+  description               String?
+  phone                     String?
+  address                   String?
+  onlineBookingEnabled      Boolean @default(true)
+  minAdvanceMinutes         Int     @default(60)
+  maxAdvanceDays            Int     @default(60)
+  cancellationWindowMinutes Int     @default(1440)
+  slotStepMinutes           Int?
 
   members      Membership[]
   invitations  Invitation[]
@@ -254,19 +269,22 @@ model Customer {
 // La prevención de doble reserva (Sprint 4) se garantiza con exclusion
 // constraints de Postgres (migración 20261023000000_booking_no_overlap).
 model Booking {
-  id         String        @id @default(uuid())
-  businessId String
-  branchId   String?
-  serviceId  String
-  staffId    String?
-  resourceId String?
-  customerId String
-  startsAt   DateTime
-  endsAt     DateTime
-  status     BookingStatus @default(PENDING)
-  notes      String?
-  createdAt  DateTime      @default(now())
-  updatedAt  DateTime      @updatedAt
+  id          String        @id @default(uuid())
+  businessId  String
+  branchId    String?
+  serviceId   String
+  staffId     String?
+  resourceId  String?
+  customerId  String
+  startsAt    DateTime
+  endsAt      DateTime
+  status      BookingStatus @default(PENDING)
+  source      BookingSource @default(PANEL)
+  // Enlace privado con el que el cliente consulta, cancela o reprograma su turno.
+  manageToken String?       @unique
+  notes       String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
 
   business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
   branch   Branch?   @relation(fields: [branchId], references: [id])

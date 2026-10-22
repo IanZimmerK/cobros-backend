@@ -4,7 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Booking, BookingStatus, Prisma } from '@prisma/client';
+import { Booking, BookingSource, BookingStatus, Prisma } from '@prisma/client';
+import { randomBytes } from 'crypto';
 import {
   ACTIVE_BOOKING,
   ScheduleService,
@@ -24,6 +25,17 @@ import {
 const MINUTE = 60_000;
 
 const TAKEN = 'Ese horario ya no está disponible';
+
+/** Límites de anticipación con que se puede tomar un turno (los aplica el portal público). */
+export interface BookingWindow {
+  notBefore?: Date;
+  notAfter?: Date;
+}
+
+export interface CreateOptions {
+  source?: BookingSource;
+  window?: BookingWindow;
+}
 
 const include = {
   service: {
@@ -79,7 +91,11 @@ export class BookingsService {
     });
   }
 
-  async create(businessId: string, dto: CreateBookingDto) {
+  async create(
+    businessId: string,
+    dto: CreateBookingDto,
+    { source = BookingSource.PANEL, window }: CreateOptions = {},
+  ) {
     const target = await this.schedule.resolveTarget(businessId, dto);
     const service = await this.prisma.service.findFirst({
       where: { id: dto.serviceId, businessId, active: true },
@@ -94,7 +110,11 @@ export class BookingsService {
       throw new BadRequestException('El profesional no ofrece este servicio');
     }
 
-    const interval = this.interval(dto.startsAt, service.durationMinutes);
+    const interval = this.interval(
+      dto.startsAt,
+      service.durationMinutes,
+      window,
+    );
     await this.assertBookable(businessId, target, interval);
     const customerId = await this.resolveCustomer(businessId, dto);
 
@@ -108,6 +128,8 @@ export class BookingsService {
           startsAt: interval.start,
           endsAt: interval.end,
           status: BookingStatus.CONFIRMED,
+          source,
+          manageToken: randomBytes(24).toString('base64url'),
           notes: dto.notes,
         },
         include,
@@ -115,7 +137,12 @@ export class BookingsService {
     );
   }
 
-  async reschedule(businessId: string, id: string, dto: RescheduleBookingDto) {
+  async reschedule(
+    businessId: string,
+    id: string,
+    dto: RescheduleBookingDto,
+    window?: BookingWindow,
+  ) {
     const booking = await this.findActive(businessId, id);
     const target =
       dto.staffId || dto.resourceId
@@ -126,7 +153,7 @@ export class BookingsService {
           } as Target);
     const duration =
       (booking.endsAt.getTime() - booking.startsAt.getTime()) / MINUTE;
-    const interval = this.interval(dto.startsAt, duration);
+    const interval = this.interval(dto.startsAt, duration, window);
     await this.assertBookable(businessId, target, interval, booking.id);
 
     return this.guardOverlap(() =>
@@ -164,10 +191,22 @@ export class BookingsService {
     });
   }
 
-  private interval(startsAt: string, durationMinutes: number) {
+  private interval(
+    startsAt: string,
+    durationMinutes: number,
+    window: BookingWindow = {},
+  ) {
     const start = new Date(startsAt);
-    if (start < new Date())
-      throw new BadRequestException('No se puede reservar en el pasado');
+    if (start < (window.notBefore ?? new Date())) {
+      throw new BadRequestException(
+        window.notBefore
+          ? 'Ese horario requiere más anticipación'
+          : 'No se puede reservar en el pasado',
+      );
+    }
+    if (window.notAfter && start > window.notAfter) {
+      throw new BadRequestException('Todavía no se puede reservar esa fecha');
+    }
     return { start, end: new Date(start.getTime() + durationMinutes * MINUTE) };
   }
 

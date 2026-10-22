@@ -92,6 +92,7 @@ export class AvailabilityService {
   async slots(
     businessId: string,
     { serviceId, date, stepMinutes, ...query }: SlotsQuery,
+    window: { notBefore?: Date; notAfter?: Date } = {},
   ) {
     const target = await this.schedule.resolveTarget(businessId, query);
     const service = await this.prisma.service.findFirst({
@@ -100,7 +101,11 @@ export class AvailabilityService {
     });
     if (!service) throw new NotFoundException('Servicio inexistente');
 
-    const timeZone = await this.schedule.timezone(businessId);
+    const { timezone: timeZone, slotStepMinutes } =
+      await this.prisma.business.findUniqueOrThrow({
+        where: { id: businessId },
+        select: { timezone: true, slotStepMinutes: true },
+      });
     const dayStart = zonedToUtc(date, 0, timeZone);
     const dayEnd = zonedToUtc(date, DAY_MINUTES, timeZone);
     const [rules, busy] = await Promise.all([
@@ -112,11 +117,11 @@ export class AvailabilityService {
       date,
       timeZone,
       durationMinutes: service.durationMinutes,
-      stepMinutes,
+      stepMinutes: stepMinutes ?? slotStepMinutes ?? undefined,
       rules,
       busy,
-      notBefore: new Date(),
-    });
+      notBefore: window.notBefore ?? new Date(),
+    }).filter((s) => !window.notAfter || s <= window.notAfter);
     return { date, timeZone, durationMinutes: service.durationMinutes, slots };
   }
 }

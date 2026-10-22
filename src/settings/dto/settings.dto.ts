@@ -1,0 +1,37 @@
+import { BusinessCategory } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export class UpdateSettingsDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(80) name?: string;
+  @IsOptional() @IsEnum(BusinessCategory) category?: BusinessCategory;
+  @IsOptional() @IsString() @MaxLength(500) description?: string;
+  @IsOptional() @IsString() @MaxLength(30) phone?: string;
+  @IsOptional() @IsString() @MaxLength(160) address?: string;
+
+  @IsOptional() @IsBoolean() onlineBookingEnabled?: boolean;
+
+  /** Anticipación mínima para reservar online (0 a 7 días). */
+  @IsOptional() @IsInt() @Min(0) @Max(10080) minAdvanceMinutes?: number;
+
+  /** Hasta cuántos días hacia adelante se puede reservar. */
+  @IsOptional() @IsInt() @Min(1) @Max(365) maxAdvanceDays?: number;
+
+  /** Hasta cuánto antes del turno el cliente puede cancelar o reprogramar. */
+  @IsOptional() @IsInt() @Min(0) @Max(10080) cancellationWindowMinutes?: number;
+
+  /** Cada cuántos minutos se ofrece un turno; vacío = según la duración del servicio. */
+  @IsOptional()
+  @IsIn([null, 5, 10, 15, 20, 30, 45, 60])
+  slotStepMinutes?: number | null;
+}

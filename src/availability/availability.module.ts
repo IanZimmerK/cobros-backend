@@ -6,6 +6,6 @@ import { ScheduleService } from './schedule.service';
 @Module({
   controllers: [AvailabilityController],
   providers: [AvailabilityService, ScheduleService],
-  exports: [ScheduleService],
+  exports: [ScheduleService, AvailabilityService],
 })
 export class AvailabilityModule {}
