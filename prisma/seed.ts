@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { devAdminConfig, seedDevAdmin } from './dev-admin';
 
 const prisma = new PrismaClient();
 
@@ -71,6 +72,14 @@ const plans = [
 ];
 
 async function main() {
+  // Validar antes de cualquier escritura. El seed normal solo carga planes.
+  const admin = process.argv.includes('--dev-admin')
+    ? devAdminConfig(process.env)
+    : undefined;
+  if (admin) {
+    await seedDevAdmin(prisma, admin);
+    return;
+  }
   for (const plan of plans) {
     await prisma.subscriptionPlan.upsert({
       where: { code: plan.code },
@@ -81,8 +90,11 @@ async function main() {
 }
 
 main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
+  .catch(() => {
+    // Los errores de Prisma pueden incluir argumentos de consultas; no loguear secretos.
+    console.error(
+      'No se pudo completar el seed. Revisá la conexión, las variables requeridas y que el email no exista con otro rol o contraseña.',
+    );
+    process.exitCode = 1;
   })
   .finally(() => prisma.$disconnect());

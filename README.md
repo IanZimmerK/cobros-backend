@@ -211,6 +211,31 @@ revocarlo corta el acceso aunque el token siga vigente.
 - **Webhooks fallidos**: listado y reintento.
 - Dar o quitar el rol: `npm run admin:promote -- <email> [--revoke]`.
 
+### Super Admin de prueba en localhost
+
+Con Node 20.12+ y las migraciones aplicadas, creá `.env.super-admin.local` en el backend
+(ignorado por Git) con `NODE_ENV=development`, `DATABASE_URL` de la **misma base local
+que usa la API**, `DEV_ADMIN_EMAIL` y `DEV_ADMIN_PASSWORD`. Elegí un email de prueba y
+una contraseña aleatoria propia de al menos 16 caracteres (máximo 72 bytes).
+Protegé el archivo con `chmod 600 .env.super-admin.local` y ejecutá:
+
+```bash
+npm run db:seed:admin
+```
+
+Las variables ya exportadas en la terminal tienen prioridad sobre este archivo.
+El comando usa el seed existente con `--dev-admin`: solo crea la cuenta, sin alterar
+planes, empresas ni usuarios existentes. Exige desarrollo y una URL PostgreSQL de
+loopback, guarda la contraseña con bcrypt y nunca imprime credenciales. Repetirlo
+con la misma cuenta y contraseña no cambia nada; otro rol o contraseña produce un error.
+Para otra cuenta usá un email nuevo; este seed no restablece contraseñas ni promueve usuarios.
+El seed habitual (`npm run db:seed`) sigue cargando únicamente los planes.
+
+Entrá a `/login` en el frontend con el email y contraseña del archivo. Una cuenta Super Admin
+sin empresa se redirige a `/admin`. La URL habitual es `http://localhost:3000/login`;
+si tu frontend se inició en otro puerto, usá ese puerto. No publiques el archivo local
+ni pongas estas credenciales en `.env.example` o migraciones.
+
 ## Próximos sprints
 
 Los 11 sprints del plan maestro están implementados. Lo que falta para salir a producción es validar con
