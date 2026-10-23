@@ -1,13 +1,35 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.setGlobalPrefix('api');
-  app.enableCors({
-    origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+export async function createApp() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
   });
+  configureApp(app);
+  return app;
+}
+
+/** Configuración compartida por el servidor y las pruebas E2E. */
+export function configureApp(app: NestExpressApplication) {
+  app.setGlobalPrefix('api');
+  app.disable('x-powered-by');
+  // Detrás de un balanceador, la IP real del cliente (para los límites de pedidos).
+  if (process.env.TRUST_PROXY)
+    app.set(
+      'trust proxy',
+      Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY,
+    );
+  app.use(helmet());
+  app.useBodyParser('json', { limit: '100kb' });
+  app.useBodyParser('urlencoded', { limit: '100kb', extended: false });
+  // FRONTEND_URL admite varios orígenes separados por coma (p. ej. dominio propio y preview).
+  const origins = (process.env.FRONTEND_URL ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim());
+  app.enableCors({ origin: origins });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -15,6 +37,12 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  app.enableShutdownHooks();
+}
+
+async function bootstrap() {
+  const app = await createApp();
   await app.listen(process.env.PORT ?? 4000);
 }
-void bootstrap();
+
+if (require.main === module) void bootstrap();

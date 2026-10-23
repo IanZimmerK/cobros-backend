@@ -9,6 +9,7 @@ import { BillingModule } from './billing/billing.module';
 import { BookingsModule } from './bookings/bookings.module';
 import { CashModule } from './cash/cash.module';
 import { CatalogModule } from './catalog/catalog.module';
+import { validateEnv } from './config/env.validation';
 import { CustomersModule } from './customers/customers.module';
 import { HealthController } from './health.controller';
 import { InventoryModule } from './inventory/inventory.module';
@@ -24,7 +25,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     ScheduleModule.forRoot(),
     PrismaModule,

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -15,7 +16,9 @@ import type { JwtPayload } from '../auth/jwt-payload';
 import { AdminService } from './admin.service';
 import {
   BusinessesQuery,
+  ChangePlanAdminDto,
   ExtendTrialDto,
+  GrantAdminDto,
   SetStatusDto,
   WebhooksQuery,
 } from './dto/admin.dto';
@@ -59,6 +62,34 @@ export class AdminController {
     @Body() dto: SetStatusDto,
   ) {
     return this.admin.setStatus(id, u.sub, dto);
+  }
+
+  @HttpCode(200)
+  @Post('businesses/:id/subscription/plan')
+  changePlan(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() u: JwtPayload,
+    @Body() dto: ChangePlanAdminDto,
+  ) {
+    return this.admin.changePlan(id, u.sub, dto);
+  }
+
+  @Get('team')
+  team() {
+    return this.admin.team();
+  }
+
+  @Post('team')
+  grant(@CurrentUser() u: JwtPayload, @Body() dto: GrantAdminDto) {
+    return this.admin.grantAdmin(dto.email, u.sub);
+  }
+
+  @Delete('team/:userId')
+  revoke(
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @CurrentUser() u: JwtPayload,
+  ) {
+    return this.admin.revokeAdmin(userId, u.sub);
   }
 
   @Get('webhooks')

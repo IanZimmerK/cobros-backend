@@ -1,6 +1,7 @@
 import { SubscriptionStatus, WebhookStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  IsEmail,
   IsEnum,
   IsIn,
   IsInt,
@@ -36,4 +37,12 @@ export class SetStatusDto extends WithReason {
 
 export class WebhooksQuery {
   @IsOptional() @IsEnum(WebhookStatus) status?: WebhookStatus;
+}
+
+export class ChangePlanAdminDto extends WithReason {
+  @IsString() planCode!: string;
+}
+
+export class GrantAdminDto {
+  @IsEmail() email!: string;
 }

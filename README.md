@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–10)
+## Estado (Sprints 1–11)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -213,7 +213,21 @@ revocarlo corta el acceso aunque el token siga vigente.
 
 ## Próximos sprints
 
-**S11** pruebas E2E y de seguridad, piloto comercial, correcciones y producción.
+Los 11 sprints del plan maestro están implementados. Lo que falta para salir a producción es validar con
+credenciales reales (Mercado Pago, email, WhatsApp) y hacer el piloto: ver [docs/PILOTO.md](docs/PILOTO.md).
+
+## Pruebas, seguridad y producción (Sprint 11)
+
+- `npm test`: pruebas unitarias. `npm run test:e2e`: criterios de aceptación del plan maestro (punto 10) y controles de
+  seguridad contra la API real y Postgres. Requiere `E2E_DATABASE_URL` con una base vacía, nunca la de desarrollo.
+- CI (`.github/workflows/ci.yml`): lint, unitarias, build y E2E contra Postgres 16 en cada push y pull request.
+- Seguridad: encabezados con helmet, sin `x-powered-by`, límite de 100 kB por pedido, CORS con lista de orígenes,
+  10 intentos por minuto en login, alta e invitaciones, login con tiempo constante (no revela qué emails existen) y
+  validación del entorno al arrancar (en producción no levanta con secretos débiles, http o simuladores).
+- `GET /api/health` verifica la base (503 si no responde).
+- Imagen Docker (`Dockerfile`) que aplica las migraciones al arrancar. Guía en [docs/PRODUCCION.md](docs/PRODUCCION.md).
+- Panel Super Admin: cambiar el plan de una empresa (subir o bajar, Enterprise incluido), activarla o desactivarla, y
+  gestionar el equipo con acceso (`/admin` → Equipo TURNIX). Todo queda en la auditoría.
 
 ## Tests
 

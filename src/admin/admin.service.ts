@@ -1,14 +1,25 @@
 import {
   BadRequestException,
+  ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, WebhookStatus } from '@prisma/client';
 import { addCycle } from '../billing/periods';
+import {
+  BILLING_PROVIDER,
+  type BillingProvider,
+} from '../billing/providers/billing-provider';
 import { ConnectionsService } from '../payments/connections.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
-import { BusinessesQuery, ExtendTrialDto, SetStatusDto } from './dto/admin.dto';
+import {
+  BusinessesQuery,
+  ChangePlanAdminDto,
+  ExtendTrialDto,
+  SetStatusDto,
+} from './dto/admin.dto';
 
 const DAY = 86_400_000;
 const PAGE_SIZE = 25;
@@ -20,6 +31,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly subscriptions: SubscriptionsService,
     private readonly connections: ConnectionsService,
+    @Inject(BILLING_PROVIDER) private readonly billing: BillingProvider,
   ) {}
 
   async overview() {
@@ -293,6 +305,103 @@ export class AdminService {
       }),
     ]);
     return this.business(id);
+  }
+
+  /**
+   * Soporte: cambiar el plan en el momento (subir o bajar, Enterprise incluido),
+   * sin cobro de por medio. Si hay débito automático se ajusta su monto. Los
+   * cupos excedidos no lo impiden: soporte decide (el negocio verá los límites).
+   */
+  async changePlan(id: string, adminId: string, dto: ChangePlanAdminDto) {
+    const sub = await this.subscriptions.current(id);
+    const plan = await this.prisma.subscriptionPlan.findFirst({
+      where: { code: dto.planCode, active: true },
+    });
+    if (!plan) throw new NotFoundException('Plan inexistente');
+    if (plan.id === sub.planId) {
+      throw new BadRequestException('La empresa ya está en ese plan');
+    }
+    if (sub.providerSubscriptionId && plan.monthlyPriceCents > 0) {
+      await this.billing.updateAmount(
+        sub.providerSubscriptionId,
+        sub.billingCycle === 'YEARLY'
+          ? plan.yearlyPriceCents
+          : plan.monthlyPriceCents,
+      );
+    }
+    await this.prisma.$transaction([
+      this.prisma.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: plan.id, scheduledPlanId: null },
+      }),
+      this.prisma.billingEvent.create({
+        data: {
+          subscriptionId: sub.id,
+          type: 'plan_changed',
+          actorUserId: adminId,
+          metadata: {
+            from: sub.plan.code,
+            to: plan.code,
+            by: 'support',
+            reason: dto.reason,
+          },
+        },
+      }),
+      this.audit(id, adminId, 'subscription.plan_changed', sub.id, {
+        from: sub.plan.code,
+        to: plan.code,
+        reason: dto.reason,
+      }),
+    ]);
+    return this.business(id);
+  }
+
+  /** Equipo de TURNIX con acceso al panel central. */
+  team() {
+    return this.prisma.user.findMany({
+      where: { platformRole: 'SUPER_ADMIN' },
+      select: { id: true, email: true, firstName: true, lastName: true },
+      orderBy: { email: 'asc' },
+    });
+  }
+
+  /** Da acceso al panel central a alguien que ya tiene cuenta en TURNIX. */
+  async grantAdmin(email: string, adminId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+    if (!user) {
+      throw new NotFoundException(
+        'No hay una cuenta con ese email. La persona tiene que registrarse primero.',
+      );
+    }
+    if (user.platformRole === 'SUPER_ADMIN') {
+      throw new ConflictException('Ya es parte del equipo');
+    }
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { platformRole: 'SUPER_ADMIN' },
+      }),
+      this.audit(null, adminId, 'team.admin_granted', user.id, {
+        email: user.email,
+      }),
+    ]);
+    return this.team();
+  }
+
+  async revokeAdmin(userId: string, adminId: string) {
+    if (userId === adminId) {
+      throw new BadRequestException('No podés quitarte el acceso a vos mismo');
+    }
+    const { count } = await this.prisma.user.updateMany({
+      where: { id: userId, platformRole: 'SUPER_ADMIN' },
+      data: { platformRole: 'USER' },
+    });
+    if (!count)
+      throw new NotFoundException('Esa persona no es parte del equipo');
+    await this.audit(null, adminId, 'team.admin_revoked', userId, {});
+    return this.team();
   }
 
   webhooks(status: WebhookStatus = 'FAILED') {

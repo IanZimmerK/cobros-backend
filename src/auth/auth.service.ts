@@ -7,6 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { MemberRole, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -18,6 +19,9 @@ import { RegisterDto } from './dto/register.dto';
 import { JwtPayload } from './jwt-payload';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Hash bcrypt de una contraseña aleatoria descartada (para igualar tiempos). */
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), 10);
 
 @Injectable()
 export class AuthService {
@@ -77,7 +81,13 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase() },
     });
-    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+    // Se compara siempre (con un hash señuelo si no existe el usuario) para que
+    // el tiempo de respuesta no revele qué emails tienen cuenta.
+    const valid = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_HASH,
+    );
+    if (!user || !valid) {
       throw new UnauthorizedException('Credenciales inválidas');
     }
     return this.session(user);

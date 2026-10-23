@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, DevNica]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: turnix
+          POSTGRES_PASSWORD: turnix
+          POSTGRES_DB: turnix_e2e
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U turnix"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql://turnix:turnix@localhost:5432/turnix_e2e?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx eslint "{src,test,prisma}/**/*.ts"
+      - run: npm test
+      - run: npm run build
+      # Criterios de aceptación del plan maestro y controles de seguridad contra Postgres real.
+      - run: npm run test:e2e
