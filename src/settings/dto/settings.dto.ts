@@ -42,4 +42,12 @@ export class UpdateSettingsDto {
 
   /** Minutos que se reserva el turno esperando el pago (5 a 60). */
   @IsOptional() @IsInt() @Min(5) @Max(60) paymentHoldMinutes?: number;
+
+  /** Email al cliente al confirmar, reprogramar o cancelar su turno. */
+  @IsOptional() @IsBoolean() emailNotificationsEnabled?: boolean;
+
+  /** Recordatorio antes del turno (email y, según el plan, WhatsApp). */
+  @IsOptional() @IsBoolean() remindersEnabled?: boolean;
+
+  @IsOptional() @IsInt() @Min(1) @Max(72) reminderHoursBefore?: number;
 }

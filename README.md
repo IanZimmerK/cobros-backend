@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–8)
+## Estado (Sprints 1–9)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -34,6 +34,10 @@ npm run start:dev             # http://localhost:4000/api
 | Cobro (S7) | `POST /businesses/:id/subscription/checkout` · `POST /webhooks/billing/:provider` |
 | Mercado Pago del negocio (S8) | `GET/DELETE /businesses/:id/integrations/mercadopago`, `POST …/connect` · `GET /integrations/mercadopago/callback` |
 | Cobros de reservas (S8) | `POST /businesses/:id/payments/:paymentId/refund` · `POST /webhooks/payments/:provider?business=` |
+| Caja (S9, plan con `cash`) | `GET /businesses/:id/cash/current`, `POST …/cash/open`, `POST …/cash/close`, `GET …/cash/sessions`, `GET/POST …/cash/movements` |
+| Cuenta corriente (S9) | `POST /businesses/:id/bookings/:bookingId/charge`, `GET …/customers/:customerId/account`, `POST …/account/payments`, `POST …/account/adjustments` |
+| Notificaciones (S9) | `GET /businesses/:id/notifications?status=`, `POST …/notifications/:id/retry` |
+| Métricas (S9) | `GET /businesses/:id/metrics?from=YYYY-MM-DD&to=YYYY-MM-DD` |
 | Simulador de cobros (S8, solo `PAYMENTS_PROVIDER=fake`) | `POST /dev/payments/oauth/authorize`, `GET /dev/payments/preferences/:id`, `POST …/pay` |
 | Simulador (S7, solo `BILLING_PROVIDER=fake`) | `GET /dev/billing/checkouts/:id`, `POST …/authorize`, `POST /dev/billing/subscriptions/:id/charge`, `POST /dev/billing/payments/:id/refund` |
 | Portal público (S5) | `GET /public/businesses/:slug`, `GET …/availability`, `POST …/bookings` · `GET /public/bookings/:token`, `POST …/cancel`, `POST …/reschedule` |
@@ -138,9 +142,42 @@ directo a su cuenta.
 - **Devoluciones** totales desde el panel (dueño o administrador). Cancelar una reserva no devuelve la seña
   sola: lo decide el negocio.
 
+### Caja y cuentas corrientes (Sprint 9)
+
+- **Caja**: apertura con monto inicial y **arqueo** al cierre: efectivo esperado (apertura + ingresos − egresos
+  en efectivo) contra lo contado y diferencia. Hay una sola caja abierta por negocio (índice único parcial), y el
+  efectivo solo se registra con caja abierta. Tarjeta, transferencia y otros medios quedan en la caja abierta pero
+  no entran en el arqueo.
+- **Cobros online**: cada seña aprobada entra sola como ingreso `MERCADOPAGO` y cada devolución como egreso, una vez
+  por cobro (`@@unique([paymentId, type])`). No afectan el efectivo.
+- **Cobrar un turno** desde la agenda: entra a la caja con el medio elegido o queda **a cuenta** como deuda.
+- **Cuenta corriente**: movimientos con signo (positivo = deuda). El pago de deuda ingresa a la caja y los
+  ajustes (bonificaciones) los hace el dueño o un administrador.
+- Requiere un plan con `cash` (Business en adelante).
+
+### Notificaciones (Sprint 9)
+
+- **Cola en la base** (`Notification`, patrón outbox) y un worker cada minuto que reclama cada envío antes de
+  mandarlo (no se duplica aunque haya varias instancias). Hasta 3 intentos con espera creciente. Los fallidos se
+  reintentan desde el panel. `dedupeKey` único impide encolar dos veces lo mismo. Más adelante se puede pasar la
+  cola a Redis/BullMQ sin cambiar la interfaz.
+- **Eventos**: turno confirmado (panel, portal o al acreditarse la seña), reprogramado y cancelado, por email.
+  El **recordatorio** sale `reminderHoursBefore` horas antes por email y, si el plan incluye `reminders`, por
+  WhatsApp. Antes de enviarse se verifica que el turno siga confirmado y en el mismo horario.
+- Sin email o sin celular válido el envío queda `SKIPPED` en el historial.
+- **Proveedores**: `EMAIL_PROVIDER=log|smtp` y `WHATSAPP_PROVIDER=log|cloud` (WhatsApp Business Cloud API con
+  plantilla aprobada `WHATSAPP_TEMPLATE_REMINDER`). En `log` no se envía nada y el contenido queda en el historial.
+  ⚠️ Validar plantilla, idioma y parámetros en la cuenta de Meta antes de producción.
+
+### Métricas básicas (Sprint 9)
+
+Para un rango de fechas: reservas por estado y canal, tasa de cancelación y de ausentismo, **ocupación** (minutos
+reservados sobre minutos ofrecidos por los horarios semanales; no descuenta bloqueos), ingresos por medio de pago,
+clientes nuevos, servicios más pedidos y la serie diaria.
+
 ## Próximos sprints
 
-**S9** caja, cuentas corrientes, notificaciones y métricas básicas.
+**S10** inventario, reportes ampliados y panel Super Admin.
 
 ## Tests
 

@@ -6,10 +6,13 @@ import { AuthModule } from './auth/auth.module';
 import { AvailabilityModule } from './availability/availability.module';
 import { BillingModule } from './billing/billing.module';
 import { BookingsModule } from './bookings/bookings.module';
+import { CashModule } from './cash/cash.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CustomersModule } from './customers/customers.module';
 import { HealthController } from './health.controller';
 import { InvitationsModule } from './invitations/invitations.module';
+import { MetricsModule } from './metrics/metrics.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PublicModule } from './public/public.module';
@@ -24,6 +27,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     PrismaModule,
     SubscriptionsModule,
     BillingModule,
+    NotificationsModule,
     AuthModule,
     CatalogModule,
     InvitationsModule,
@@ -32,6 +36,8 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     BookingsModule,
     PublicModule,
     PaymentsModule,
+    CashModule,
+    MetricsModule,
     SettingsModule,
   ],
   controllers: [HealthController],

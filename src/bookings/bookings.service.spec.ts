@@ -26,14 +26,23 @@ function setup() {
       ]),
     busy: jest.fn().mockResolvedValue([]),
   };
-  const service = new BookingsService(prisma as never, schedule as never);
+  const notifications = {
+    bookingConfirmed: jest.fn(),
+    bookingRescheduled: jest.fn(),
+    bookingCanceled: jest.fn(),
+  };
+  const service = new BookingsService(
+    prisma as never,
+    schedule as never,
+    notifications as never,
+  );
   const dto = {
     serviceId: 'svc',
     staffId: 'st1',
     customerId: 'c1',
     startsAt: MONDAY_10AM_LOCAL,
   };
-  return { prisma, schedule, service, dto };
+  return { prisma, schedule, service, dto, notifications };
 }
 
 describe('BookingsService', () => {
@@ -123,5 +132,17 @@ describe('BookingsService', () => {
       expect.any(Date),
       'bk',
     );
+  });
+
+  it('avisa al cliente al crear una reserva confirmada, pero no si espera el pago', async () => {
+    const { prisma, service, dto, notifications } = setup();
+    prisma.booking.create.mockImplementation(({ data }) =>
+      Promise.resolve({ id: 'bk1', ...data }),
+    );
+    await service.create('b1', dto);
+    expect(notifications.bookingConfirmed).toHaveBeenCalledWith('bk1');
+    notifications.bookingConfirmed.mockClear();
+    await service.create('b1', dto, { status: 'PENDING' });
+    expect(notifications.bookingConfirmed).not.toHaveBeenCalled();
   });
 });

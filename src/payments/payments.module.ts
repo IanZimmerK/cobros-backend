@@ -1,6 +1,7 @@
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
+import { CashModule } from '../cash/cash.module';
 import { TokenCipher } from '../common/token-cipher';
 import { ConnectionsService, TOKEN_CIPHER } from './connections.service';
 import { PaymentsController } from './payments.controller';
@@ -54,6 +55,7 @@ function tokenCipher(config: ConfigService) {
 }
 
 @Module({
+  imports: [CashModule],
   controllers: [PaymentsController],
   providers: [
     ConnectionsService,

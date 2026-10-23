@@ -13,6 +13,8 @@ import type { WebhookRequest } from '../billing/providers/billing-provider';
 import { isOverlapViolation } from '../bookings/booking-conflict';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { CashService } from '../cash/cash.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ConnectionsService } from './connections.service';
 import {
   nextPaymentStatus,
@@ -40,6 +42,8 @@ export class PaymentsService {
     private readonly config: ConfigService,
     private readonly connections: ConnectionsService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly cash: CashService,
+    private readonly notifications: NotificationsService,
     @Inject(MERCHANT_PROVIDER) private readonly provider: MerchantProvider,
   ) {}
 
@@ -278,6 +282,7 @@ export class PaymentsService {
     await this.connections.touch(businessId);
 
     let reactivate = false;
+    let confirmed = false;
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${payment.id} FOR UPDATE`;
       const current = await tx.payment.findUniqueOrThrow({
@@ -328,11 +333,14 @@ export class PaymentsService {
       });
 
       if (next === 'APPROVED') {
+        // Ingreso en la caja (Mercado Pago, fuera del efectivo).
+        await this.cash.recordOnlinePayment(tx, current, 'INCOME');
         if (current.booking.status === 'PENDING') {
           await tx.booking.update({
             where: { id: current.bookingId },
             data: { status: 'CONFIRMED' },
           });
+          confirmed = true;
         } else if (current.booking.status === 'CANCELED') {
           // Pagó después de que se liberó el turno: se intenta confirmar fuera de la
           // transacción (si el horario se ocupó, la exclusion constraint la abortaría).
@@ -342,12 +350,15 @@ export class PaymentsService {
         await recordRefund(tx, current.id, current.amountCents, {
           reason: 'provider',
         });
+        await this.cash.recordOnlinePayment(tx, current, 'EXPENSE');
       }
     });
 
-    if (reactivate && !(await this.tryReactivate(payment.bookingId))) {
-      await this.refundLatePayment(businessId, payment.id, remote.id);
+    if (reactivate) {
+      if (await this.tryReactivate(payment.bookingId)) confirmed = true;
+      else await this.refundLatePayment(businessId, payment.id, remote.id);
     }
+    if (confirmed) await this.notifications.bookingConfirmed(payment.bookingId);
     return true;
   }
 
@@ -404,6 +415,7 @@ export class PaymentsService {
         reason: 'merchant',
         createdById: actorUserId,
       });
+      await this.cash.recordOnlinePayment(tx, payment, 'EXPENSE');
     });
     return this.prisma.payment.findUniqueOrThrow({
       where: { id: payment.id },
@@ -435,14 +447,15 @@ export class PaymentsService {
         providerPaymentId,
       );
       await this.prisma.$transaction(async (tx) => {
-        const { amountCents } = await tx.payment.update({
+        const updated = await tx.payment.update({
           where: { id: paymentId },
           data: { status: 'REFUNDED', statusDetail: 'late_payment_slot_taken' },
         });
-        await recordRefund(tx, paymentId, amountCents, {
+        await recordRefund(tx, paymentId, updated.amountCents, {
           providerRefundId: refundId,
           reason: 'late_payment_slot_taken',
         });
+        await this.cash.recordOnlinePayment(tx, updated, 'EXPENSE');
       });
     } catch (e) {
       // Queda aprobado con la marca para que el negocio lo devuelva a mano.

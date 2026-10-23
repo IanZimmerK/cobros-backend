@@ -13,6 +13,7 @@ import {
 } from '../availability/schedule.service';
 import { fitsWindows, overlaps } from '../availability/slots';
 import { localDateOf } from '../availability/zoned-time';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { isOverlapViolation } from './booking-conflict';
 import {
@@ -68,6 +69,8 @@ const include = {
     orderBy: { createdAt: 'desc' },
     take: 1,
   },
+  // Cobros registrados en la caja para este turno (presenciales y online).
+  cashMovements: { select: { type: true, method: true, amountCents: true } },
 } satisfies Prisma.BookingInclude;
 
 /** Transiciones de estado permitidas desde cada estado. */
@@ -88,6 +91,7 @@ export class BookingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly schedule: ScheduleService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   list(
@@ -138,7 +142,7 @@ export class BookingsService {
     await this.assertBookable(businessId, target, interval);
     const customerId = await this.resolveCustomer(businessId, dto);
 
-    return this.guardOverlap(() =>
+    const booking = await this.guardOverlap(() =>
       this.prisma.booking.create({
         data: {
           businessId,
@@ -155,6 +159,11 @@ export class BookingsService {
         include,
       }),
     );
+    // Si espera un pago, se avisa cuando se acredite.
+    if (booking.status === BookingStatus.CONFIRMED) {
+      await this.notifications.bookingConfirmed(booking.id);
+    }
+    return booking;
   }
 
   async reschedule(
@@ -176,7 +185,7 @@ export class BookingsService {
     const interval = this.interval(dto.startsAt, duration, window);
     await this.assertBookable(businessId, target, interval, booking.id);
 
-    return this.guardOverlap(() =>
+    const updated = await this.guardOverlap(() =>
       this.prisma.booking.update({
         where: { id },
         data: {
@@ -188,6 +197,10 @@ export class BookingsService {
         include,
       }),
     );
+    if (updated.status === BookingStatus.CONFIRMED) {
+      await this.notifications.bookingRescheduled(id);
+    }
+    return updated;
   }
 
   async updateStatus(
@@ -216,6 +229,10 @@ export class BookingsService {
           ]
         : []),
     ]);
+    if (status === BookingStatus.CANCELED)
+      await this.notifications.bookingCanceled(id);
+    if (status === BookingStatus.CONFIRMED)
+      await this.notifications.bookingConfirmed(id);
     return updated;
   }
 

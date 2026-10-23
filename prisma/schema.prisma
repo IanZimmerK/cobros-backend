@@ -90,6 +90,37 @@ enum PaymentKind {
   FULL
 }
 
+enum CashSessionStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashMovementType {
+  INCOME
+  EXPENSE
+}
+
+enum PaymentMethod {
+  CASH // efectivo: es lo único que entra en el arqueo de la caja
+  CARD
+  TRANSFER
+  MERCADOPAGO
+  OTHER
+}
+
+enum NotificationChannel {
+  EMAIL
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  SKIPPED // sin destinatario o canal desactivado
+}
+
 enum ResourceType {
   COURT
   ROOM
@@ -151,6 +182,11 @@ model Business {
   // Minutos que el turno queda reservado esperando el pago antes de liberarse.
   paymentHoldMinutes Int               @default(15)
 
+  // Notificaciones (Sprint 9)
+  emailNotificationsEnabled Boolean @default(true)
+  remindersEnabled          Boolean @default(true)
+  reminderHoursBefore       Int     @default(24)
+
   members           Membership[]
   invitations       Invitation[]
   branches          Branch[]
@@ -163,6 +199,10 @@ model Business {
   auditLogs         AuditLog[]
   paymentConnection MerchantPaymentConnection?
   payments          Payment[]
+  cashSessions      CashSession[]
+  cashMovements     CashMovement[]
+  accountEntries    CustomerAccountEntry[]
+  notifications     Notification[]
 }
 
 model Membership {
@@ -312,8 +352,10 @@ model Customer {
   notes      String?
   createdAt  DateTime @default(now())
 
-  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  bookings Booking[]
+  business       Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  bookings       Booking[]
+  accountEntries CustomerAccountEntry[]
+  cashMovements  CashMovement[]
 
   @@unique([businessId, email])
   @@index([businessId])
@@ -339,13 +381,15 @@ model Booking {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch   Branch?   @relation(fields: [branchId], references: [id])
-  service  Service   @relation(fields: [serviceId], references: [id])
-  staff    Staff?    @relation(fields: [staffId], references: [id])
-  resource Resource? @relation(fields: [resourceId], references: [id])
-  customer Customer  @relation(fields: [customerId], references: [id])
-  payments Payment[]
+  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  branch        Branch?        @relation(fields: [branchId], references: [id])
+  service       Service        @relation(fields: [serviceId], references: [id])
+  staff         Staff?         @relation(fields: [staffId], references: [id])
+  resource      Resource?      @relation(fields: [resourceId], references: [id])
+  customer      Customer       @relation(fields: [customerId], references: [id])
+  payments      Payment[]
+  cashMovements CashMovement[]
+  notifications Notification[]
 
   @@index([businessId, startsAt])
 }
@@ -571,5 +615,101 @@ model AuditLog {
 
   business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
 
+  @@index([businessId, createdAt])
+}
+
+// Turno de caja (apertura → arqueo al cierre). Solo una abierta por negocio
+// (índice único parcial en la migración).
+model CashSession {
+  id              String            @id @default(uuid())
+  businessId      String
+  status          CashSessionStatus @default(OPEN)
+  openingCents    Int
+  openedById      String
+  openedAt        DateTime          @default(now())
+  // Arqueo: lo esperado según los movimientos en efectivo vs. lo contado.
+  expectedCents   Int?
+  countedCents    Int?
+  differenceCents Int?
+  closedById      String?
+  closedAt        DateTime?
+  notes           String?
+
+  business  Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  movements CashMovement[]
+
+  @@index([businessId, openedAt])
+}
+
+// Ingreso o egreso de dinero. Los cobros online (Mercado Pago) se registran
+// solos y no entran en el efectivo de la caja.
+model CashMovement {
+  id          String           @id @default(uuid())
+  businessId  String
+  sessionId   String?
+  type        CashMovementType
+  method      PaymentMethod
+  amountCents Int
+  concept     String
+  bookingId   String?
+  customerId  String?
+  // Cobro online que originó el movimiento (uno por tipo: el cobro y su devolución).
+  paymentId   String?
+  createdById String?
+  createdAt   DateTime         @default(now())
+
+  business Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  session  CashSession? @relation(fields: [sessionId], references: [id])
+  booking  Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([paymentId, type])
+  @@index([businessId, createdAt])
+}
+
+// Cuenta corriente del cliente. amountCents con signo: positivo = deuda
+// (cargo), negativo = pago o saldo a favor. El saldo es la suma.
+model CustomerAccountEntry {
+  id             String   @id @default(uuid())
+  businessId     String
+  customerId     String
+  amountCents    Int
+  description    String
+  bookingId      String?
+  cashMovementId String?  @unique
+  createdById    String?
+  createdAt      DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, customerId, createdAt])
+}
+
+// Historial y cola de envíos (email y WhatsApp). dedupeKey evita mandar dos
+// veces lo mismo (p. ej. el recordatorio de un turno).
+model Notification {
+  id                String              @id @default(uuid())
+  businessId        String
+  channel           NotificationChannel
+  template          String
+  recipient         String?
+  subject           String?
+  body              String
+  bookingId         String?
+  customerId        String?
+  dedupeKey         String              @unique
+  status            NotificationStatus  @default(QUEUED)
+  attempts          Int                 @default(0)
+  lastError         String?
+  providerMessageId String?
+  scheduledFor      DateTime            @default(now())
+  sentAt            DateTime?
+  createdAt         DateTime            @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  booking  Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([status, scheduledFor])
   @@index([businessId, createdAt])
 }

@@ -24,6 +24,9 @@ const select = {
   slotStepMinutes: true,
   onlinePaymentMode: true,
   paymentHoldMinutes: true,
+  emailNotificationsEnabled: true,
+  remindersEnabled: true,
+  reminderHoursBefore: true,
 } as const;
 
 @Injectable()
