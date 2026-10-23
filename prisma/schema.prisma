@@ -121,6 +121,13 @@ enum NotificationStatus {
   SKIPPED // sin destinatario o canal desactivado
 }
 
+enum InventoryMovementType {
+  PURCHASE // ingreso de mercadería
+  SALE // venta
+  ADJUSTMENT // ajuste por conteo, rotura o vencimiento
+  USE // consumo interno (insumos usados en servicios)
+}
+
 enum ResourceType {
   COURT
   ROOM
@@ -203,6 +210,8 @@ model Business {
   cashMovements     CashMovement[]
   accountEntries    CustomerAccountEntry[]
   notifications     Notification[]
+  products          Product[]
+  inventoryMoves    InventoryMovement[]
 }
 
 model Membership {
@@ -244,11 +253,13 @@ model Branch {
   active     Boolean  @default(true)
   createdAt  DateTime @default(now())
 
-  business  Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business  Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
   staff     Staff[]
   resources Resource[]
   bookings  Booking[]
   rules     AvailabilityRule[]
+  stock     ProductStock[]
+  inventory InventoryMovement[]
 
   @@index([businessId])
 }
@@ -712,4 +723,60 @@ model Notification {
 
   @@index([status, scheduledFor])
   @@index([businessId, createdAt])
+}
+
+// Producto a la venta o insumo, con stock por sucursal.
+model Product {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  sku        String?
+  priceCents Int
+  costCents  Int?
+  // Alerta cuando el stock de una sucursal queda en este valor o menos.
+  minStock   Int      @default(0)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business  Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  stock     ProductStock[]
+  movements InventoryMovement[]
+
+  @@unique([businessId, sku])
+  @@index([businessId])
+}
+
+model ProductStock {
+  productId String
+  branchId  String
+  quantity  Int    @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([productId, branchId])
+}
+
+// Cada cambio de stock queda registrado. quantity con signo: + entra, − sale.
+model InventoryMovement {
+  id             String                @id @default(uuid())
+  businessId     String
+  productId      String
+  branchId       String
+  type           InventoryMovementType
+  quantity       Int
+  unitPriceCents Int?
+  note           String?
+  cashMovementId String?
+  customerId     String?
+  createdById    String?
+  createdAt      DateTime              @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+  @@index([productId, createdAt])
 }

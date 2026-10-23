@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–9)
+## Estado (Sprints 1–10)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -38,6 +38,9 @@ npm run start:dev             # http://localhost:4000/api
 | Cuenta corriente (S9) | `POST /businesses/:id/bookings/:bookingId/charge`, `GET …/customers/:customerId/account`, `POST …/account/payments`, `POST …/account/adjustments` |
 | Notificaciones (S9) | `GET /businesses/:id/notifications?status=`, `POST …/notifications/:id/retry` |
 | Métricas (S9) | `GET /businesses/:id/metrics?from=YYYY-MM-DD&to=YYYY-MM-DD` |
+| Inventario (S10, plan con `inventory`) | `GET/POST /businesses/:id/inventory/products`, `PATCH …/products/:id`, `GET …/products/:id/movements`, `POST …/inventory/movements`, `POST …/inventory/sales` |
+| Reportes (S10, plan con `reports`) | `GET /businesses/:id/reports/{staff,services,revenue}?from&to[&groupBy][&format=csv]` |
+| Super Admin (S10) | `GET /admin/overview`, `GET /admin/businesses`, `GET /admin/businesses/:id`, `POST …/subscription/extend-trial`, `POST …/subscription/status`, `GET /admin/webhooks`, `POST /admin/webhooks/:id/retry`, `GET /admin/audit` |
 | Simulador de cobros (S8, solo `PAYMENTS_PROVIDER=fake`) | `POST /dev/payments/oauth/authorize`, `GET /dev/payments/preferences/:id`, `POST …/pay` |
 | Simulador (S7, solo `BILLING_PROVIDER=fake`) | `GET /dev/billing/checkouts/:id`, `POST …/authorize`, `POST /dev/billing/subscriptions/:id/charge`, `POST /dev/billing/payments/:id/refund` |
 | Portal público (S5) | `GET /public/businesses/:slug`, `GET …/availability`, `POST …/bookings` · `GET /public/bookings/:token`, `POST …/cancel`, `POST …/reschedule` |
@@ -172,12 +175,45 @@ directo a su cuenta.
 ### Métricas básicas (Sprint 9)
 
 Para un rango de fechas: reservas por estado y canal, tasa de cancelación y de ausentismo, **ocupación** (minutos
-reservados sobre minutos ofrecidos por los horarios semanales; no descuenta bloqueos), ingresos por medio de pago,
-clientes nuevos, servicios más pedidos y la serie diaria.
+reservados sobre minutos ofrecidos por los horarios semanales, descontando bloqueos y feriados), ingresos por medio de
+pago, clientes nuevos, servicios más pedidos y la serie diaria.
+
+### Inventario (Sprint 10)
+
+- Productos con precio, costo, SKU único por negocio y **stock mínimo**. El stock se lleva **por sucursal**.
+- Movimientos: ingreso de mercadería, ajuste por conteo (con signo), consumo interno y venta. Todos quedan en el
+  historial del producto.
+- **Venta**: descuenta el stock y registra el cobro (caja con el medio elegido, o a cuenta corriente) en una sola
+  transacción. Si falta stock de un producto no se registra nada.
+- El stock nunca queda negativo, aunque haya ventas simultáneas: los egresos son un UPDATE condicional
+  (`quantity >= n`) y una check constraint en la base es la última barrera.
+- Alerta de bajo stock: alguna sucursal en el mínimo o por debajo.
+
+### Reportes ampliados (Sprint 10)
+
+- **Por profesional y recurso**: turnos, atendidos, ausentes, cancelados, horas reservadas y ofrecidas, ocupación
+  (descontando bloqueos propios y feriados del negocio) e ingresos.
+- **Por servicio**: turnos, cancelaciones, ingresos y ticket promedio.
+- **Ingresos** por día, semana o mes, por medio de pago y por origen (servicios, productos, cuentas corrientes y otros).
+- Todos se exportan con `format=csv`: separador `;`, coma decimal y BOM UTF-8, listos para Excel en español.
+
+### Panel Super Admin (Sprint 10)
+
+Para el equipo de TURNIX (`platformRole = SUPER_ADMIN`). El rol se vuelve a leer en la base en cada pedido, así que
+revocarlo corta el acceso aunque el token siga vigente.
+
+- **Resumen**: empresas por estado, altas del mes, pruebas que vencen en 7 días, MRR (anuales /12), cobros de los
+  últimos 30 días y salud (webhooks y notificaciones fallidas, conexiones de Mercado Pago caídas).
+- **Empresas**: búsqueda por nombre, slug o email del dueño, y detalle con plan, uso, historial, comprobantes y estado
+  de Mercado Pago. Nunca expone tokens ni datos de los clientes finales.
+- **Soporte**: extender la prueba y forzar el estado (bonificar meses, suspender, dar de baja). Siempre con motivo;
+  queda en el historial de la suscripción y en `AuditLog`.
+- **Webhooks fallidos**: listado y reintento.
+- Dar o quitar el rol: `npm run admin:promote -- <email> [--revoke]`.
 
 ## Próximos sprints
 
-**S10** inventario, reportes ampliados y panel Super Admin.
+**S11** pruebas E2E y de seguridad, piloto comercial, correcciones y producción.
 
 ## Tests
 
