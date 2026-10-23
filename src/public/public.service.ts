@@ -8,6 +8,7 @@ import { AvailabilityService } from '../availability/availability.service';
 import { SlotsQuery } from '../availability/dto/availability.dto';
 import { BookingsService } from '../bookings/bookings.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PaymentsService } from '../payments/payments.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import {
   bookingWindow,
@@ -46,6 +47,7 @@ export class PublicService {
     private readonly availability: AvailabilityService,
     private readonly bookings: BookingsService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly payments: PaymentsService,
   ) {}
 
   async profile(slug: string) {
@@ -78,6 +80,7 @@ export class PublicService {
         orderBy: { name: 'asc' },
       }),
     ]);
+    const pay = await this.payments.requirementResolver(business.id);
     return {
       business: {
         name: business.name,
@@ -93,10 +96,13 @@ export class PublicService {
         maxAdvanceDays: business.maxAdvanceDays,
         cancellationWindowMinutes: business.cancellationWindowMinutes,
         open: this.isOpen(business),
+        paymentHoldMinutes: pay.holdMinutes,
       },
       services: services.map(({ staff: s, ...rest }) => ({
         ...rest,
         staffIds: s.map((x) => x.id),
+        // Qué se paga online al reservar este servicio (null = no se cobra).
+        onlinePayment: pay.requirementFor(rest),
       })),
       staff,
       resources,
@@ -112,14 +118,43 @@ export class PublicService {
     );
   }
 
+  /**
+   * Reserva desde el portal. Si el servicio requiere seña o pago total, el turno
+   * queda PENDING (reservado) hasta que el proveedor confirme el pago.
+   */
   async book(slug: string, { customer, ...dto }: PublicBookingDto) {
     const business = await this.openBusiness(slug);
+    const service = await this.prisma.service.findFirst({
+      where: { id: dto.serviceId, businessId: business.id, active: true },
+      select: { priceCents: true, depositCents: true },
+    });
+    if (!service) throw new NotFoundException('Servicio inexistente');
+    const requirement = (
+      await this.payments.requirementResolver(business.id)
+    ).requirementFor(service);
+
     const booking = await this.bookings.create(
       business.id,
       { ...dto, customer },
-      { source: BookingSource.PORTAL, window: bookingWindow(business) },
+      {
+        source: BookingSource.PORTAL,
+        window: bookingWindow(business),
+        status: requirement ? BookingStatus.PENDING : BookingStatus.CONFIRMED,
+      },
     );
-    return { manageToken: booking.manageToken! };
+    if (!requirement)
+      return { manageToken: booking.manageToken!, payment: null };
+
+    const payment = await this.payments.startCheckout(booking.id, requirement);
+    return {
+      manageToken: booking.manageToken!,
+      payment: {
+        kind: payment.kind,
+        amountCents: payment.amountCents,
+        expiresAt: payment.expiresAt,
+        checkoutUrl: payment.checkoutUrl,
+      },
+    };
   }
 
   async getByToken(token: string) {
@@ -143,6 +178,34 @@ export class PublicService {
         maxAdvanceDays: business.maxAdvanceDays,
       },
       canManage: this.canManage(booking, business),
+      payment: this.publicPayment(booking.payments[0]),
+    };
+  }
+
+  /** Estado del cobro online visible para el cliente (sin datos del proveedor). */
+  private publicPayment(
+    p:
+      | {
+          kind: string;
+          status: string;
+          amountCents: number;
+          currency: string;
+          expiresAt: Date;
+          checkoutUrl: string | null;
+        }
+      | undefined,
+  ) {
+    if (!p) return null;
+    const payable =
+      (p.status === 'PENDING' || p.status === 'REJECTED') &&
+      p.expiresAt > new Date();
+    return {
+      kind: p.kind,
+      status: p.status,
+      amountCents: p.amountCents,
+      currency: p.currency,
+      expiresAt: p.expiresAt,
+      checkoutUrl: payable ? p.checkoutUrl : null,
     };
   }
 
@@ -219,6 +282,7 @@ export class PublicService {
         staff: { select: { id: true, displayName: true } },
         resource: { select: { id: true, name: true } },
         customer: { select: { firstName: true } },
+        payments: { orderBy: { createdAt: 'desc' }, take: 1 },
         business: { select: businessSelect },
       },
     });

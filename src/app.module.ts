@@ -10,6 +10,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { CustomersModule } from './customers/customers.module';
 import { HealthController } from './health.controller';
 import { InvitationsModule } from './invitations/invitations.module';
+import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PublicModule } from './public/public.module';
 import { SettingsModule } from './settings/settings.module';
@@ -30,6 +31,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     CustomersModule,
     BookingsModule,
     PublicModule,
+    PaymentsModule,
     SettingsModule,
   ],
   controllers: [HealthController],

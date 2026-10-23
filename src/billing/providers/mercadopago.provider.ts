@@ -1,10 +1,8 @@
 import { Logger } from '@nestjs/common';
-import { createHmac, timingSafeEqual } from 'crypto';
+import { verifyMercadoPagoNotification } from '../../common/mercadopago/signature';
 import {
   BillingProvider,
   CheckoutRequest,
-  firstHeader,
-  InvalidWebhookSignatureError,
   ParsedWebhook,
   ProviderPayment,
   ProviderPaymentStatus,
@@ -14,8 +12,6 @@ import {
 } from './billing-provider';
 
 const API = 'https://api.mercadopago.com';
-/** Notificaciones con firma más vieja que esto se rechazan (anti-replay). */
-const MAX_SIGNATURE_AGE_MS = 15 * 60 * 1000;
 
 const toAmount = (cents: number) => Math.round(cents) / 100;
 const toCents = (amount: number) => Math.round(amount * 100);
@@ -125,53 +121,15 @@ export class MercadoPagoBillingProvider implements BillingProvider {
     );
   }
 
-  /**
-   * Firma de Mercado Pago: header x-signature "ts=…,v1=…" con
-   * HMAC-SHA256(secret, "id:{data.id};request-id:{x-request-id};ts:{ts};").
-   */
   parseWebhook(req: WebhookRequest): ParsedWebhook | null {
-    const body = (req.body ?? {}) as {
-      id?: string | number;
-      type?: string;
-      action?: string;
-      data?: { id?: string };
-    };
-    const rawId = asString(req.query['data.id']) || (body.data?.id ?? '');
-    const dataId = /^[a-z0-9]+$/i.test(rawId) ? rawId.toLowerCase() : rawId;
-
-    const signature = firstHeader(req.headers['x-signature']) ?? '';
-    const requestId = firstHeader(req.headers['x-request-id']) ?? '';
-    const parts = Object.fromEntries(
-      signature.split(',').map((p) => p.trim().split('=') as [string, string]),
-    );
-    const { ts, v1 } = parts;
-    if (!ts || !v1 || !dataId) throw new InvalidWebhookSignatureError();
-
-    const manifest = `id:${dataId};${requestId ? `request-id:${requestId};` : ''}ts:${ts};`;
-    const expected = createHmac('sha256', this.webhookSecret)
-      .update(manifest)
-      .digest('hex');
-    if (!safeEqual(expected, v1)) throw new InvalidWebhookSignatureError();
-    const tsMs = Number(ts) < 1e12 ? Number(ts) * 1000 : Number(ts);
-    if (Math.abs(Date.now() - tsMs) > MAX_SIGNATURE_AGE_MS)
-      throw new InvalidWebhookSignatureError();
-
-    const type =
-      body.type ?? (asString(req.query.type) || asString(req.query.topic));
+    const n = verifyMercadoPagoNotification(req, this.webhookSecret);
     const topic =
-      type === 'subscription_preapproval'
+      n.type === 'subscription_preapproval'
         ? 'subscription'
-        : type === 'subscription_authorized_payment'
+        : n.type === 'subscription_authorized_payment'
           ? 'payment'
           : null;
-    if (!topic) return null;
-    return {
-      eventKey: body.id
-        ? String(body.id)
-        : `${type}:${dataId}:${body.action ?? ''}:${ts}`,
-      topic,
-      resourceId: dataId,
-    };
+    return topic ? { eventKey: n.eventKey, topic, resourceId: n.dataId } : null;
   }
 
   private async request<T>(
@@ -213,12 +171,4 @@ function mapPaymentStatus(status: string | undefined): ProviderPaymentStatus {
     default:
       return 'pending';
   }
-}
-
-const asString = (v: unknown) => (typeof v === 'string' ? v : '');
-
-function safeEqual(a: string, b: string) {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
 }

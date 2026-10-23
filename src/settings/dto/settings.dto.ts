@@ -1,4 +1,4 @@
-import { BusinessCategory } from '@prisma/client';
+import { BusinessCategory, OnlinePaymentMode } from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
@@ -34,4 +34,12 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsIn([null, 5, 10, 15, 20, 30, 45, 60])
   slotStepMinutes?: number | null;
+
+  /** Cobro online al reservar: nada, la seña de cada servicio o el total. */
+  @IsOptional()
+  @IsEnum(OnlinePaymentMode)
+  onlinePaymentMode?: OnlinePaymentMode;
+
+  /** Minutos que se reserva el turno esperando el pago (5 a 60). */
+  @IsOptional() @IsInt() @Min(5) @Max(60) paymentHoldMinutes?: number;
 }

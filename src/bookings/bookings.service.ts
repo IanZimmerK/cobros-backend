@@ -35,6 +35,8 @@ export interface BookingWindow {
 export interface CreateOptions {
   source?: BookingSource;
   window?: BookingWindow;
+  /** PENDING mientras espera el pago online: el turno queda reservado igual. */
+  status?: BookingStatus;
 }
 
 const include = {
@@ -51,6 +53,20 @@ const include = {
       phone: true,
       email: true,
     },
+  },
+  // Último cobro online de la reserva (seña o total), si lo hubo.
+  payments: {
+    select: {
+      id: true,
+      kind: true,
+      status: true,
+      amountCents: true,
+      currency: true,
+      paidAt: true,
+      statusDetail: true,
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
   },
 } satisfies Prisma.BookingInclude;
 
@@ -94,7 +110,11 @@ export class BookingsService {
   async create(
     businessId: string,
     dto: CreateBookingDto,
-    { source = BookingSource.PANEL, window }: CreateOptions = {},
+    {
+      source = BookingSource.PANEL,
+      window,
+      status = BookingStatus.CONFIRMED,
+    }: CreateOptions = {},
   ) {
     const target = await this.schedule.resolveTarget(businessId, dto);
     const service = await this.prisma.service.findFirst({
@@ -127,7 +147,7 @@ export class BookingsService {
           customerId,
           startsAt: interval.start,
           endsAt: interval.end,
-          status: BookingStatus.CONFIRMED,
+          status,
           source,
           manageToken: randomBytes(24).toString('base64url'),
           notes: dto.notes,
@@ -184,11 +204,19 @@ export class BookingsService {
         `No se puede pasar de ${booking.status} a ${status}`,
       );
     }
-    return this.prisma.booking.update({
-      where: { id },
-      data: { status },
-      include,
-    });
+    const [updated] = await this.prisma.$transaction([
+      this.prisma.booking.update({ where: { id }, data: { status }, include }),
+      // Al cancelar, un cobro que todavía no se pagó deja de ser válido.
+      ...(status === BookingStatus.CANCELED
+        ? [
+            this.prisma.payment.updateMany({
+              where: { bookingId: id, status: { in: ['PENDING', 'REJECTED'] } },
+              data: { status: 'CANCELED', statusDetail: 'booking_canceled' },
+            }),
+          ]
+        : []),
+    ]);
+    return updated;
   }
 
   private interval(

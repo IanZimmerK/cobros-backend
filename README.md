@@ -15,7 +15,7 @@ npm run db:seed               # carga planes Starter/Pro/Business/Enterprise
 npm run start:dev             # http://localhost:4000/api
 ```
 
-## Estado (Sprints 1–7)
+## Estado (Sprints 1–8)
 
 | Módulo | Endpoints |
 | --- | --- |
@@ -32,6 +32,9 @@ npm run start:dev             # http://localhost:4000/api
 | Planes (S6) | `GET /api/plans` (público) |
 | Mi plan (S6–S7) | `GET /businesses/:id/subscription` (incluye medio de pago y comprobantes), `POST …/subscription/change-plan`, `POST …/cancel`, `POST …/resume` |
 | Cobro (S7) | `POST /businesses/:id/subscription/checkout` · `POST /webhooks/billing/:provider` |
+| Mercado Pago del negocio (S8) | `GET/DELETE /businesses/:id/integrations/mercadopago`, `POST …/connect` · `GET /integrations/mercadopago/callback` |
+| Cobros de reservas (S8) | `POST /businesses/:id/payments/:paymentId/refund` · `POST /webhooks/payments/:provider?business=` |
+| Simulador de cobros (S8, solo `PAYMENTS_PROVIDER=fake`) | `POST /dev/payments/oauth/authorize`, `GET /dev/payments/preferences/:id`, `POST …/pay` |
 | Simulador (S7, solo `BILLING_PROVIDER=fake`) | `GET /dev/billing/checkouts/:id`, `POST …/authorize`, `POST /dev/billing/subscriptions/:id/charge`, `POST /dev/billing/payments/:id/refund` |
 | Portal público (S5) | `GET /public/businesses/:slug`, `GET …/availability`, `POST …/bookings` · `GET /public/bookings/:token`, `POST …/cancel`, `POST …/reschedule` |
 
@@ -112,9 +115,32 @@ de notificaciones `https://<api>/api/webhooks/billing/mercadopago` con los tópi
 ⚠️ Pendiente de validar en sandbox con credenciales reales: estados de `authorized_payments`, montos anuales
 y disponibilidad del producto para la cuenta (ver punto 12 del plan maestro).
 
+### Cobro de reservas con el Mercado Pago de cada negocio (flujo B)
+
+Cada negocio vincula **su propia cuenta** en Configuración → Integraciones → Mercado Pago. No se usa una
+credencial global: cada cobro se crea y se consulta con el token de ese negocio, así que el dinero va
+directo a su cuenta.
+
+- **OAuth (Authorization Code)**: `state` aleatorio de un solo uso, atado al negocio y al usuario, que
+  vence a los 10 minutos. Requiere un plan con `online_payments` (Pro en adelante) y rol de dueño.
+- **Tokens** cifrados con AES-256-GCM (`TOKEN_ENCRYPTION_KEY`), nunca en respuestas ni logs. Se renuevan
+  antes de vencer (al usarse y en un barrido diario). Si Mercado Pago los rechaza, la conexión queda en
+  `ERROR` y el panel pide reconectar. Desvincular borra los tokens, apaga el cobro online y libera los
+  turnos que esperaban un pago.
+- **Checkout**: con el modo `DEPOSIT` (seña del servicio) o `FULL` (precio completo), la reserva del portal
+  queda `PENDING`, ocupando el horario, durante `paymentHoldMinutes`. Si el pago no llega a tiempo, el turno
+  se libera.
+- **Webhooks**: firma validada, idempotencia por evento (`WebhookEvent`) y reintentos. El pago se vuelve a
+  consultar con el token del negocio y se exige que pertenezca a un cobro de ese negocio, con el mismo monto
+  y moneda. Solo entonces la reserva pasa a `CONFIRMED`. Un rechazo tardío no deshace una aprobación.
+- **Pago tardío**: si llega después de liberado el turno, se confirma si el horario sigue libre y, si no, se
+  devuelve automáticamente.
+- **Devoluciones** totales desde el panel (dueño o administrador). Cancelar una reserva no devuelve la seña
+  sola: lo decide el negocio.
+
 ## Próximos sprints
 
-**S8** Mercado Pago OAuth por empresa.
+**S9** caja, cuentas corrientes, notificaciones y métricas básicas.
 
 ## Tests
 

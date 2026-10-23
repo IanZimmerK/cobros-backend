@@ -64,6 +64,32 @@ enum WebhookStatus {
   IGNORED
 }
 
+enum OnlinePaymentMode {
+  OFF // la reserva online no pide pago
+  DEPOSIT // se cobra la seña configurada en cada servicio
+  FULL // se cobra el precio completo
+}
+
+enum ConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR // el token dejó de funcionar: hay que reconectar
+}
+
+enum PaymentStatus {
+  PENDING // esperando que el cliente pague
+  APPROVED
+  REJECTED
+  CANCELED
+  EXPIRED // venció el tiempo de espera y se liberó el turno
+  REFUNDED
+}
+
+enum PaymentKind {
+  DEPOSIT
+  FULL
+}
+
 enum ResourceType {
   COURT
   ROOM
@@ -120,16 +146,23 @@ model Business {
   cancellationWindowMinutes Int     @default(1440)
   slotStepMinutes           Int?
 
-  members      Membership[]
-  invitations  Invitation[]
-  branches     Branch[]
-  staff        Staff[]
-  services     Service[]
-  resources    Resource[]
-  customers    Customer[]
-  bookings     Booking[]
-  subscription BusinessSubscription?
-  auditLogs    AuditLog[]
+  // Cobro online de reservas con la cuenta de Mercado Pago del propio negocio (Sprint 8)
+  onlinePaymentMode  OnlinePaymentMode @default(OFF)
+  // Minutos que el turno queda reservado esperando el pago antes de liberarse.
+  paymentHoldMinutes Int               @default(15)
+
+  members           Membership[]
+  invitations       Invitation[]
+  branches          Branch[]
+  staff             Staff[]
+  services          Service[]
+  resources         Resource[]
+  customers         Customer[]
+  bookings          Booking[]
+  subscription      BusinessSubscription?
+  auditLogs         AuditLog[]
+  paymentConnection MerchantPaymentConnection?
+  payments          Payment[]
 }
 
 model Membership {
@@ -312,8 +345,82 @@ model Booking {
   staff    Staff?    @relation(fields: [staffId], references: [id])
   resource Resource? @relation(fields: [resourceId], references: [id])
   customer Customer  @relation(fields: [customerId], references: [id])
+  payments Payment[]
 
   @@index([businessId, startsAt])
+}
+
+// Cuenta de Mercado Pago del negocio, vinculada por OAuth. Los tokens se guardan
+// cifrados (AES-256-GCM) y nunca salen del backend.
+model MerchantPaymentConnection {
+  id              String           @id @default(uuid())
+  businessId      String           @unique
+  provider        String
+  status          ConnectionStatus
+  providerUserId  String?
+  // Cifrados con TOKEN_ENCRYPTION_KEY
+  accessTokenEnc  String?
+  refreshTokenEnc String?
+  tokenExpiresAt  DateTime?
+  liveMode        Boolean          @default(false)
+  connectedAt     DateTime?
+  connectedById   String?
+  lastSyncAt      DateTime?
+  lastError       String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+}
+
+// Estado de un intento de conexión OAuth (protección CSRF del callback).
+model OAuthState {
+  state      String   @id
+  businessId String
+  userId     String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+// Cobro de una reserva (seña o total) en la cuenta del negocio (flujo B).
+model Payment {
+  id                   String        @id @default(uuid())
+  businessId           String
+  bookingId            String
+  customerId           String
+  provider             String
+  kind                 PaymentKind
+  amountCents          Int
+  currency             String
+  status               PaymentStatus @default(PENDING)
+  statusDetail         String?
+  providerPreferenceId String?
+  // Un pago del proveedor se concilia con un único Payment.
+  providerPaymentId    String?       @unique
+  checkoutUrl          String?
+  expiresAt            DateTime
+  paidAt               DateTime?
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  booking  Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds  PaymentRefund[]
+
+  @@index([businessId, createdAt])
+  @@index([status, expiresAt])
+}
+
+model PaymentRefund {
+  id               String   @id @default(uuid())
+  paymentId        String
+  amountCents      Int
+  providerRefundId String?  @unique
+  reason           String?
+  createdById      String?
+  createdAt        DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
 }
 
 model SubscriptionPlan {
