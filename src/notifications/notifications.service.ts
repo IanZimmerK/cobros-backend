@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { hasWhatsApp } from '../billing/pricing';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   NotificationChannel,
@@ -29,7 +30,12 @@ const bookingInclude = {
       emailNotificationsEnabled: true,
       remindersEnabled: true,
       reminderHoursBefore: true,
-      subscription: { select: { plan: { select: { features: true } } } },
+      subscription: {
+        select: {
+          whatsappAddon: true,
+          plan: { select: { features: true, whatsappAddonPriceCents: true } },
+        },
+      },
     },
   },
   customer: { select: { firstName: true, email: true, phone: true } },
@@ -267,9 +273,12 @@ export class NotificationsService {
       });
     }
 
-    const planHasReminders =
-      biz.subscription?.plan.features.includes('reminders') ?? false;
-    if (template === 'booking_reminder' && planHasReminders) {
+    // WhatsApp: incluido desde Business o contratado como adicional. El
+    // recordatorio además requiere que el plan tenga recordatorios.
+    const sub = biz.subscription;
+    const whatsapp = !!sub && hasWhatsApp(sub.plan, sub.whatsappAddon);
+    const reminders = sub?.plan.features.includes('reminders') ?? false;
+    if (whatsapp && (template !== 'booking_reminder' || reminders)) {
       const to = toWhatsAppNumber(b.customer.phone);
       rows.push({
         ...base,

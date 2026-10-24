@@ -6,6 +6,7 @@ const prisma = new PrismaClient();
 const plans = [
   {
     code: 'starter',
+    whatsappAddonPriceCents: 1500000,
     description: 'Para empezar a recibir reservas online.',
     highlights: [
       'Agenda online 24/7',
@@ -25,6 +26,7 @@ const plans = [
   },
   {
     code: 'pro',
+    whatsappAddonPriceCents: 1500000,
     description: 'Señas y recordatorios para que nadie falte.',
     highlights: [
       'Señas con Mercado Pago',
@@ -48,6 +50,7 @@ const plans = [
     highlights: [
       'Caja y cuentas corrientes',
       'Inventario y reportes',
+      'Avisos por WhatsApp incluidos',
       'Hasta 5 sucursales',
     ],
     featured: false,
@@ -67,6 +70,7 @@ const plans = [
       'cash',
       'inventory',
       'reports',
+      'whatsapp',
     ],
   },
   {
@@ -95,6 +99,7 @@ const plans = [
       'inventory',
       'reports',
       'api',
+      'whatsapp',
     ],
   },
 ];

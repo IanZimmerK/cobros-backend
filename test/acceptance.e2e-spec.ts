@@ -542,6 +542,155 @@ describe('TURNIX · criterios de aceptación', () => {
       ).toBe(403);
     });
 
+    it('WhatsApp: incluido desde Business y adicional en Starter/Pro', async () => {
+      const admin = await createBusiness(http, 'starter');
+      const shop = await createBusiness(http, 'pro');
+      await db.user.update({
+        where: { email: admin.email },
+        data: { platformRole: 'SUPER_ADMIN' },
+      });
+      const plans = (await http().get('/api/plans')).body as {
+        code: string;
+        features: string[];
+        whatsappAddonPriceCents: number | null;
+      }[];
+      const byCode = Object.fromEntries(plans.map((p) => [p.code, p]));
+      expect(byCode.business.features).toContain('whatsapp');
+      expect(byCode.pro.features).not.toContain('whatsapp');
+      expect(byCode.pro.whatsappAddonPriceCents).toBe(1500000);
+
+      const on = await http()
+        .post(`/api/admin/businesses/${shop.id}/subscription/whatsapp`)
+        .set(admin.auth)
+        .send({ enabled: true, reason: 'Contrató el adicional' });
+      expect(on.status).toBe(200);
+      expect(on.body.subscription.whatsappAddon).toBe(true);
+
+      // Un plan que ya lo incluye no admite el adicional.
+      const biz = await createBusiness(http, 'business');
+      expect(
+        (
+          await http()
+            .post(`/api/admin/businesses/${biz.id}/subscription/whatsapp`)
+            .set(admin.auth)
+            .send({ enabled: true, reason: 'No corresponde' })
+        ).status,
+      ).toBe(400);
+    });
+
+    it('Enterprise: contacto desde /precios y alta de empresa a medida', async () => {
+      // Email único: la base E2E conserva datos entre corridas.
+      const ownerEmail = `laura-${Date.now()}@cadena.test`;
+      const admin = await createBusiness(http, 'starter');
+      await db.user.update({
+        where: { email: admin.email },
+        data: { platformRole: 'SUPER_ADMIN' },
+      });
+      const sent = await http().post('/api/public/enterprise-leads').send({
+        name: 'Laura Gómez',
+        email: ownerEmail,
+        company: 'Cadena Norte',
+        branches: 12,
+        message: 'Somos 12 sucursales',
+      });
+      expect(sent.status).toBe(201);
+      expect(
+        (await http().post('/api/public/enterprise-leads').send({ name: 'x' }))
+          .status,
+      ).toBe(400);
+      const leads = await http().get('/api/admin/leads').set(admin.auth);
+      const lead = leads.body.find(
+        (l: { email: string }) => l.email === ownerEmail,
+      );
+      expect(lead.status).toBe('NEW');
+
+      const created = await http()
+        .post('/api/admin/businesses')
+        .set(admin.auth)
+        .send({
+          businessName: 'Cadena Norte',
+          category: 'BEAUTY',
+          ownerEmail: ownerEmail,
+          branches: ['Centro', 'Palermo', 'Belgrano'],
+          plan: {
+            monthlyPriceCents: 25000000,
+            yearlyPriceCents: 250000000,
+            maxStaff: 60,
+            maxMembers: 30,
+            maxBranches: 12,
+            maxResources: 50,
+            features: ['bookings', 'public_portal', 'reminders', 'cash'],
+          },
+          months: 3,
+          leadId: lead.id,
+          reason: 'Contrato anual firmado',
+        });
+      expect(created.status).toBe(201);
+      expect(created.body.ownerExisting).toBe(false);
+      const token = created.body.invitationToken as string;
+
+      // El plan a medida no se ofrece al público.
+      const pub = await http().get('/api/plans');
+      expect(
+        pub.body.some((p: { code: string }) => p.code.startsWith('custom-')),
+      ).toBe(false);
+
+      // La dueña activa su cuenta y entra como propietaria con su plan.
+      const accepted = await http().post('/api/invitations/accept').send({
+        token,
+        firstName: 'Laura',
+        lastName: 'Gómez',
+        password: 'ClaveSegura123',
+      });
+      expect(accepted.status).toBe(201);
+      // Sin pasar por /auth/login: no consume el cupo del test de fuerza bruta.
+      const membership = await db.membership.findFirstOrThrow({
+        where: { user: { email: ownerEmail } },
+        include: {
+          business: { include: { subscription: { include: { plan: true } } } },
+        },
+      });
+      expect(membership.role).toBe('OWNER');
+      expect(membership.business.subscription).toMatchObject({
+        status: 'active',
+        plan: { maxStaff: 60, maxBranches: 12, isCustom: true },
+      });
+      expect(
+        await db.branch.count({
+          where: { businessId: created.body.businessId },
+        }),
+      ).toBe(3);
+      expect(
+        (await db.salesLead.findUniqueOrThrow({ where: { id: lead.id } }))
+          .status,
+      ).toBe('WON');
+
+      // Más sucursales que el plan: se rechaza.
+      expect(
+        (
+          await http()
+            .post('/api/admin/businesses')
+            .set(admin.auth)
+            .send({
+              businessName: 'Otra',
+              category: 'OTHER',
+              ownerEmail: `otra-${ownerEmail}`,
+              branches: ['A', 'B'],
+              plan: {
+                monthlyPriceCents: 0,
+                yearlyPriceCents: 0,
+                maxStaff: 1,
+                maxMembers: 1,
+                maxBranches: 1,
+                maxResources: 0,
+                features: [],
+              },
+              reason: 'Prueba de límites',
+            })
+        ).status,
+      ).toBe(400);
+    });
+
     it('edita precios y contenido de un plan y se ve en /precios', async () => {
       const admin = await createBusiness(http, 'starter');
       const owner = await createBusiness(http, 'business');

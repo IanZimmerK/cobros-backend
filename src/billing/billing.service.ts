@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { chargeAmount } from './pricing';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InvoiceStatus, Prisma, WebhookEvent } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -103,8 +104,7 @@ export class BillingService {
       if (sameTerms && sub.currentPeriodEnd) startsAt = sub.currentPeriodEnd;
     }
 
-    const amountCents =
-      cycle === 'YEARLY' ? plan.yearlyPriceCents : plan.monthlyPriceCents;
+    const amountCents = chargeAmount(plan, cycle, sub.whatsappAddon);
     const business = await this.prisma.business.findUniqueOrThrow({
       where: { id: businessId },
       select: { name: true, currency: true },

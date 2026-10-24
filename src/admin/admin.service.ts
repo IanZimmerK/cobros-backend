@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, WebhookStatus } from '@prisma/client';
 import { addCycle } from '../billing/periods';
+import { chargeAmount, whatsappIsAddon } from '../billing/pricing';
 import {
   BILLING_PROVIDER,
   type BillingProvider,
@@ -20,6 +21,7 @@ import {
   ExtendTrialDto,
   SetStatusDto,
   UpdatePlanDto,
+  WhatsappAddonDto,
 } from './dto/admin.dto';
 
 const DAY = 86_400_000;
@@ -325,9 +327,7 @@ export class AdminService {
     if (sub.providerSubscriptionId && plan.monthlyPriceCents > 0) {
       await this.billing.updateAmount(
         sub.providerSubscriptionId,
-        sub.billingCycle === 'YEARLY'
-          ? plan.yearlyPriceCents
-          : plan.monthlyPriceCents,
+        chargeAmount(plan, sub.billingCycle, sub.whatsappAddon),
       );
     }
     await this.prisma.$transaction([
@@ -424,7 +424,8 @@ export class AdminService {
     let debitsUpdated = 0;
     const priceChanged =
       updated.monthlyPriceCents !== plan.monthlyPriceCents ||
-      updated.yearlyPriceCents !== plan.yearlyPriceCents;
+      updated.yearlyPriceCents !== plan.yearlyPriceCents ||
+      updated.whatsappAddonPriceCents !== plan.whatsappAddonPriceCents;
     if (updateDebits && priceChanged && updated.monthlyPriceCents > 0) {
       const subs = await this.prisma.businessSubscription.findMany({
         where: {
@@ -436,14 +437,44 @@ export class AdminService {
       for (const sub of subs) {
         await this.billing.updateAmount(
           sub.providerSubscriptionId!,
-          sub.billingCycle === 'YEARLY'
-            ? updated.yearlyPriceCents
-            : updated.monthlyPriceCents,
+          chargeAmount(updated, sub.billingCycle, sub.whatsappAddon),
         );
         debitsUpdated++;
       }
     }
     return { ...updated, debitsUpdated };
+  }
+
+  /**
+   * Activa o quita el adicional de WhatsApp de una empresa cuyo plan no lo
+   * incluye. Si tiene débito automático, se ajusta el monto.
+   */
+  async setWhatsappAddon(id: string, adminId: string, dto: WhatsappAddonDto) {
+    const sub = await this.subscriptions.current(id);
+    if (dto.enabled && !whatsappIsAddon(sub.plan)) {
+      throw new BadRequestException(
+        sub.plan.features.includes('whatsapp')
+          ? 'El plan ya incluye WhatsApp'
+          : 'El plan no ofrece el adicional de WhatsApp',
+      );
+    }
+    if (sub.providerSubscriptionId && sub.plan.monthlyPriceCents > 0) {
+      await this.billing.updateAmount(
+        sub.providerSubscriptionId,
+        chargeAmount(sub.plan, sub.billingCycle, dto.enabled),
+      );
+    }
+    await this.prisma.$transaction([
+      this.prisma.businessSubscription.update({
+        where: { id: sub.id },
+        data: { whatsappAddon: dto.enabled },
+      }),
+      this.audit(id, adminId, 'subscription.whatsapp_addon', sub.id, {
+        enabled: dto.enabled,
+        reason: dto.reason,
+      }),
+    ]);
+    return this.business(id);
   }
 
   /** Equipo de TURNIX con acceso al panel central. */

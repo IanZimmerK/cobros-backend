@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class BusinessesQuery {
@@ -59,6 +60,7 @@ export const PLAN_FEATURES = [
   'inventory',
   'reports',
   'api',
+  'whatsapp',
 ] as const;
 
 /** Edición de un plan: precios, cupos, funciones y lo que muestra /precios. */
@@ -82,8 +84,19 @@ export class UpdatePlanDto extends WithReason {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   highlights?: string[];
+  /** Adicional de WhatsApp (por mes); null = el plan no lo ofrece. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  whatsappAddonPriceCents?: number | null;
   @IsOptional() @IsBoolean() featured?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
   /** Si cambia el precio: ajustar también los débitos automáticos vigentes. */
   @IsOptional() @IsBoolean() updateDebits?: boolean;
+}
+
+export class WhatsappAddonDto extends WithReason {
+  @IsBoolean() enabled!: boolean;
 }

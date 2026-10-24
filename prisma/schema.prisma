@@ -479,26 +479,30 @@ model PaymentRefund {
 }
 
 model SubscriptionPlan {
-  id                String   @id @default(uuid())
-  code              String   @unique // starter | pro | business | enterprise
-  name              String
+  id                      String   @id @default(uuid())
+  code                    String   @unique // starter | pro | business | enterprise
+  name                    String
   // Orden de los planes de menor a mayor; define qué es subir o bajar de plan
   // (el precio no sirve: Enterprise es a medida y figura en 0).
-  tier              Int      @default(0)
-  monthlyPriceCents Int
-  yearlyPriceCents  Int
-  maxStaff          Int
+  tier                    Int      @default(0)
+  monthlyPriceCents       Int
+  yearlyPriceCents        Int
+  maxStaff                Int
   // Usuarios del panel (dueño incluido) que la empresa puede tener.
-  maxMembers        Int      @default(3)
-  maxBranches       Int
-  maxResources      Int
-  features          String[]
-  trialDays         Int      @default(14)
-  active            Boolean  @default(true)
+  maxMembers              Int      @default(3)
+  maxBranches             Int
+  maxResources            Int
+  features                String[]
+  trialDays               Int      @default(14)
+  active                  Boolean  @default(true)
   /// Contenido de la página de precios, editable desde el Super Admin.
-  description       String?
-  highlights        String[] @default([])
-  featured          Boolean  @default(false)
+  description             String?
+  highlights              String[] @default([])
+  featured                Boolean  @default(false)
+  /// Plan armado a medida para una sola empresa (Enterprise): no se lista ni se ofrece.
+  isCustom                Boolean  @default(false)
+  /// Precio mensual del adicional de WhatsApp para planes que no lo incluyen (null = no se ofrece).
+  whatsappAddonPriceCents Int?
 
   subscriptions BusinessSubscription[]
   scheduledFor  BusinessSubscription[] @relation("ScheduledPlan")
@@ -524,6 +528,8 @@ model BusinessSubscription {
   // Débito automático vigente en el proveedor de cobro (preapproval de Mercado Pago).
   billingProvider        String?
   providerSubscriptionId String?            @unique
+  // Adicional de WhatsApp contratado (para planes que no lo incluyen).
+  whatsappAddon          Boolean            @default(false)
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 
@@ -783,4 +789,29 @@ model InventoryMovement {
 
   @@index([businessId, createdAt])
   @@index([productId, createdAt])
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  WON
+  LOST
+}
+
+/// Pedido de contacto comercial (plan Enterprise a medida) desde /precios.
+model SalesLead {
+  id         String     @id @default(uuid())
+  name       String
+  email      String
+  phone      String?
+  company    String
+  branches   Int?
+  message    String?
+  status     LeadStatus @default(NEW)
+  notes      String?
+  businessId String?
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([status, createdAt])
 }

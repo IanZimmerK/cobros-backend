@@ -23,6 +23,7 @@ import {
   SetStatusDto,
   UpdatePlanDto,
   WebhooksQuery,
+  WhatsappAddonDto,
 } from './dto/admin.dto';
 import { SuperAdminGuard } from './super-admin.guard';
 
@@ -74,6 +75,16 @@ export class AdminController {
     @Body() dto: ChangePlanAdminDto,
   ) {
     return this.admin.changePlan(id, u.sub, dto);
+  }
+
+  @HttpCode(200)
+  @Post('businesses/:id/subscription/whatsapp')
+  setWhatsapp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() u: JwtPayload,
+    @Body() dto: WhatsappAddonDto,
+  ) {
+    return this.admin.setWhatsappAddon(id, u.sub, dto);
   }
 
   @Get('plans')

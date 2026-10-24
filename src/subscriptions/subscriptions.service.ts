@@ -9,6 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { chargeAmount, hasWhatsApp } from '../billing/pricing';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 import {
@@ -78,6 +79,7 @@ export class SubscriptionsService {
         description: true,
         highlights: true,
         featured: true,
+        whatsappAddonPriceCents: true,
       },
       orderBy: { tier: 'asc' },
     });
@@ -211,6 +213,9 @@ export class SubscriptionsService {
         sub.status === 'past_due' ? graceEndsAt(sub, this.graceDays) : null,
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
       scheduledPlan: sub.scheduledPlan,
+      whatsappAddon: sub.whatsappAddon,
+      whatsapp: hasWhatsApp(sub.plan, sub.whatsappAddon),
+      amountCents: chargeAmount(sub.plan, sub.billingCycle, sub.whatsappAddon),
       paymentMethod: sub.providerSubscriptionId
         ? { provider: sub.billingProvider }
         : null,
@@ -222,6 +227,8 @@ export class SubscriptionsService {
         monthlyPriceCents: sub.plan.monthlyPriceCents,
         yearlyPriceCents: sub.plan.yearlyPriceCents,
         features: sub.plan.features,
+        whatsappAddonPriceCents: sub.plan.whatsappAddonPriceCents,
+        isCustom: sub.plan.isCustom,
       },
       usage: (Object.keys(usage) as (keyof typeof usage)[]).map((entity) => ({
         entity,
@@ -360,13 +367,13 @@ export class SubscriptionsService {
   /** Ajusta el monto del débito vigente al precio del plan (si hay débito). */
   private async syncDebitAmount(
     sub: CurrentSubscription,
-    plan: { monthlyPriceCents: number; yearlyPriceCents: number },
+    plan: Parameters<typeof chargeAmount>[0],
     cycle: CurrentSubscription['billingCycle'],
   ) {
     if (!sub.providerSubscriptionId) return;
     await this.provider.updateAmount(
       sub.providerSubscriptionId,
-      cycle === 'YEARLY' ? plan.yearlyPriceCents : plan.monthlyPriceCents,
+      chargeAmount(plan, cycle, sub.whatsappAddon),
     );
   }
 
