@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   ParseUUIDPipe,
   Post,
   Query,
@@ -20,6 +21,7 @@ import {
   ExtendTrialDto,
   GrantAdminDto,
   SetStatusDto,
+  UpdatePlanDto,
   WebhooksQuery,
 } from './dto/admin.dto';
 import { SuperAdminGuard } from './super-admin.guard';
@@ -72,6 +74,20 @@ export class AdminController {
     @Body() dto: ChangePlanAdminDto,
   ) {
     return this.admin.changePlan(id, u.sub, dto);
+  }
+
+  @Get('plans')
+  plans() {
+    return this.admin.plans();
+  }
+
+  @Patch('plans/:code')
+  updatePlan(
+    @Param('code') code: string,
+    @CurrentUser() u: JwtPayload,
+    @Body() dto: UpdatePlanDto,
+  ) {
+    return this.admin.updatePlan(code, u.sub, dto);
   }
 
   @Get('team')

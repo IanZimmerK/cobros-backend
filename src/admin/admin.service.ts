@@ -19,6 +19,7 @@ import {
   ChangePlanAdminDto,
   ExtendTrialDto,
   SetStatusDto,
+  UpdatePlanDto,
 } from './dto/admin.dto';
 
 const DAY = 86_400_000;
@@ -354,6 +355,95 @@ export class AdminService {
       }),
     ]);
     return this.business(id);
+  }
+
+  /** Todos los planes (también los inactivos) con cuántas empresas los usan. */
+  async plans() {
+    const [plans, counts] = await Promise.all([
+      this.prisma.subscriptionPlan.findMany({ orderBy: { tier: 'asc' } }),
+      this.prisma.businessSubscription.groupBy({
+        by: ['planId'],
+        where: { status: { in: ['trialing', 'active', 'past_due'] } },
+        _count: true,
+      }),
+    ]);
+    return plans.map((p) => ({
+      ...p,
+      subscribers: counts.find((c) => c.planId === p.id)?._count ?? 0,
+    }));
+  }
+
+  /**
+   * Edita un plan. Los precios nuevos rigen para las próximas altas y cobros;
+   * con `updateDebits` también se ajustan los débitos automáticos vigentes.
+   */
+  async updatePlan(code: string, adminId: string, dto: UpdatePlanDto) {
+    const plan = await this.prisma.subscriptionPlan.findUnique({
+      where: { code },
+    });
+    if (!plan) throw new NotFoundException('Plan inexistente');
+    const { reason, updateDebits, ...data } = dto;
+    const next = { ...plan, ...data };
+    if (next.monthlyPriceCents > 0 && next.yearlyPriceCents <= 0) {
+      throw new BadRequestException('Falta el precio anual');
+    }
+    if (data.active === false) {
+      const others = await this.prisma.subscriptionPlan.count({
+        where: { active: true, id: { not: plan.id } },
+      });
+      if (!others) {
+        throw new BadRequestException(
+          'Tiene que quedar al menos un plan activo',
+        );
+      }
+    }
+    const changed = Object.fromEntries(
+      Object.entries(data).filter(
+        ([k, v]) =>
+          JSON.stringify(v) !== JSON.stringify(plan[k as keyof typeof plan]),
+      ),
+    );
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const p = await tx.subscriptionPlan.update({
+        where: { id: plan.id },
+        data,
+      });
+      await tx.auditLog.create({
+        data: {
+          businessId: null,
+          userId: adminId,
+          action: 'plan.updated',
+          entity: 'plan',
+          entityId: plan.id,
+          metadata: { code, reason, changed } as Prisma.InputJsonObject,
+        },
+      });
+      return p;
+    });
+
+    let debitsUpdated = 0;
+    const priceChanged =
+      updated.monthlyPriceCents !== plan.monthlyPriceCents ||
+      updated.yearlyPriceCents !== plan.yearlyPriceCents;
+    if (updateDebits && priceChanged && updated.monthlyPriceCents > 0) {
+      const subs = await this.prisma.businessSubscription.findMany({
+        where: {
+          planId: plan.id,
+          providerSubscriptionId: { not: null },
+          status: { in: ['active', 'past_due'] },
+        },
+      });
+      for (const sub of subs) {
+        await this.billing.updateAmount(
+          sub.providerSubscriptionId!,
+          sub.billingCycle === 'YEARLY'
+            ? updated.yearlyPriceCents
+            : updated.monthlyPriceCents,
+        );
+        debitsUpdated++;
+      }
+    }
+    return { ...updated, debitsUpdated };
   }
 
   /** Equipo de TURNIX con acceso al panel central. */

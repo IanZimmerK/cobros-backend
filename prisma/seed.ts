@@ -6,6 +6,13 @@ const prisma = new PrismaClient();
 const plans = [
   {
     code: 'starter',
+    description: 'Para empezar a recibir reservas online.',
+    highlights: [
+      'Agenda online 24/7',
+      'Página de reservas propia',
+      'Hasta 2 profesionales',
+    ],
+    featured: false,
     tier: 1,
     name: 'Starter',
     monthlyPriceCents: 1500000,
@@ -18,6 +25,13 @@ const plans = [
   },
   {
     code: 'pro',
+    description: 'Señas y recordatorios para que nadie falte.',
+    highlights: [
+      'Señas con Mercado Pago',
+      'Recordatorios automáticos',
+      'Hasta 8 profesionales',
+    ],
+    featured: true,
     tier: 2,
     name: 'Pro',
     monthlyPriceCents: 3000000,
@@ -30,6 +44,13 @@ const plans = [
   },
   {
     code: 'business',
+    description: 'Todo el negocio en un solo lugar.',
+    highlights: [
+      'Caja y cuentas corrientes',
+      'Inventario y reportes',
+      'Hasta 5 sucursales',
+    ],
+    featured: false,
     tier: 3,
     name: 'Business',
     monthlyPriceCents: 6000000,
@@ -50,6 +71,13 @@ const plans = [
   },
   {
     code: 'enterprise',
+    description: 'Cadenas y franquicias con necesidades a medida.',
+    highlights: [
+      'API e integraciones',
+      'Sucursales ilimitadas',
+      'Soporte dedicado',
+    ],
+    featured: false,
     tier: 4,
     name: 'Enterprise',
     monthlyPriceCents: 0,

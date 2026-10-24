@@ -1,6 +1,9 @@
 import { SubscriptionStatus, WebhookStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsIn,
@@ -45,4 +48,42 @@ export class ChangePlanAdminDto extends WithReason {
 
 export class GrantAdminDto {
   @IsEmail() email!: string;
+}
+
+export const PLAN_FEATURES = [
+  'bookings',
+  'public_portal',
+  'online_payments',
+  'reminders',
+  'cash',
+  'inventory',
+  'reports',
+  'api',
+] as const;
+
+/** Edición de un plan: precios, cupos, funciones y lo que muestra /precios. */
+export class UpdatePlanDto extends WithReason {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(40) name?: string;
+  @IsOptional() @IsString() @MaxLength(200) description?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) monthlyPriceCents?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(10_000_000_000) yearlyPriceCents?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(10_000) maxStaff?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(10_000) maxMembers?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(10_000) maxBranches?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(10_000) maxResources?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(90) trialDays?: number;
+  @IsOptional()
+  @IsArray()
+  @IsIn(PLAN_FEATURES, { each: true })
+  features?: string[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(8)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  highlights?: string[];
+  @IsOptional() @IsBoolean() featured?: boolean;
+  @IsOptional() @IsBoolean() active?: boolean;
+  /** Si cambia el precio: ajustar también los débitos automáticos vigentes. */
+  @IsOptional() @IsBoolean() updateDebits?: boolean;
 }

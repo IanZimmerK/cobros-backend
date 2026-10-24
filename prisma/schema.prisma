@@ -495,6 +495,10 @@ model SubscriptionPlan {
   features          String[]
   trialDays         Int      @default(14)
   active            Boolean  @default(true)
+  /// Contenido de la página de precios, editable desde el Super Admin.
+  description       String?
+  highlights        String[] @default([])
+  featured          Boolean  @default(false)
 
   subscriptions BusinessSubscription[]
   scheduledFor  BusinessSubscription[] @relation("ScheduledPlan")

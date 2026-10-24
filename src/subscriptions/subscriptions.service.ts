@@ -75,6 +75,9 @@ export class SubscriptionsService {
         maxResources: true,
         features: true,
         trialDays: true,
+        description: true,
+        highlights: true,
+        featured: true,
       },
       orderBy: { tier: 'asc' },
     });

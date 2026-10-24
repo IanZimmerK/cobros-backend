@@ -542,6 +542,91 @@ describe('TURNIX · criterios de aceptación', () => {
       ).toBe(403);
     });
 
+    it('edita precios y contenido de un plan y se ve en /precios', async () => {
+      const admin = await createBusiness(http, 'starter');
+      const owner = await createBusiness(http, 'business');
+      await db.user.update({
+        where: { email: admin.email },
+        data: { platformRole: 'SUPER_ADMIN' },
+      });
+      const original = await db.subscriptionPlan.findUniqueOrThrow({
+        where: { code: 'business' },
+      });
+      const list = await http().get('/api/admin/plans').set(admin.auth);
+      expect(list.status).toBe(200);
+      const row = list.body.find(
+        (p: { code: string }) => p.code === 'business',
+      );
+      expect(row.subscribers).toBeGreaterThanOrEqual(1);
+
+      const edit = await http()
+        .patch('/api/admin/plans/business')
+        .set(admin.auth)
+        .send({
+          monthlyPriceCents: 7000000,
+          yearlyPriceCents: 70000000,
+          description: 'Para negocios que crecen',
+          highlights: ['Todo incluido'],
+          featured: true,
+          reason: 'Actualización de precios',
+        });
+      expect(edit.status).toBe(200);
+      const pub = await http().get('/api/plans');
+      const shown = pub.body.find(
+        (p: { code: string }) => p.code === 'business',
+      );
+      expect(shown).toMatchObject({
+        monthlyPriceCents: 7000000,
+        description: 'Para negocios que crecen',
+        highlights: ['Todo incluido'],
+        featured: true,
+      });
+      const audit = await db.auditLog.findFirst({
+        where: { action: 'plan.updated', entityId: original.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(audit?.metadata).toMatchObject({
+        reason: 'Actualización de precios',
+      });
+
+      // Validaciones y permisos.
+      expect(
+        (
+          await http()
+            .patch('/api/admin/plans/business')
+            .set(admin.auth)
+            .send({ features: ['teletransporte'], reason: 'Prueba mala' })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await http()
+            .patch('/api/admin/plans/business')
+            .set(owner.auth)
+            .send({ monthlyPriceCents: 1, reason: 'Me lo bajo' })
+        ).status,
+      ).toBe(403);
+
+      // Un plan inactivo no se ofrece.
+      await http()
+        .patch('/api/admin/plans/business')
+        .set(admin.auth)
+        .send({ active: false, reason: 'Se discontinúa' });
+      expect(
+        (await http().get('/api/plans')).body.map(
+          (p: { code: string }) => p.code,
+        ),
+      ).not.toContain('business');
+
+      const { id, code, ...restore } = original;
+      void id;
+      void code;
+      await db.subscriptionPlan.update({
+        where: { code: 'business' },
+        data: restore,
+      });
+    });
+
     it('da y quita acceso al equipo; quitarlo corta el acceso en el momento', async () => {
       const admin = await createBusiness(http, 'starter');
       const other = await createBusiness(http, 'starter');
