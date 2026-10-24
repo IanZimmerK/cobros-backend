@@ -16,6 +16,8 @@ import {
   Min,
   MinLength,
   NotEquals,
+  IsUrl,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -29,6 +31,13 @@ export class CreateProductDto {
   @IsOptional() @IsInt() @Min(0) @Max(MAX_CENTS) costCents?: number;
   @IsOptional() @IsInt() @Min(0) @Max(MAX_QTY) minStock?: number;
   @IsOptional() @IsBoolean() active?: boolean;
+  /** Catálogo online. */
+  @IsOptional() @IsString() @MaxLength(500) description?: string;
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUrl({ require_tld: false })
+  imageUrl?: string | null;
+  @IsOptional() @IsBoolean() onlineAvailable?: boolean;
 }
 export class UpdateProductDto extends PartialType(CreateProductDto) {}
 

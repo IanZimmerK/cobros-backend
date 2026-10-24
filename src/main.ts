@@ -23,7 +23,8 @@ export function configureApp(app: NestExpressApplication) {
       Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY,
     );
   app.use(helmet());
-  app.useBodyParser('json', { limit: '100kb' });
+  // Alcanza para subir imágenes (hasta 2 MB en base64); el resto de los DTOs acota cada campo.
+  app.useBodyParser('json', { limit: '3mb' });
   app.useBodyParser('urlencoded', { limit: '100kb', extended: false });
   // FRONTEND_URL admite varios orígenes separados por coma (p. ej. dominio propio y preview).
   const origins = (process.env.FRONTEND_URL ?? 'http://localhost:3000')

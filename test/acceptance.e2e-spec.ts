@@ -481,6 +481,297 @@ describe('TURNIX · criterios de aceptación', () => {
     });
   });
 
+  describe('Marca, catálogo online y cuenta del turno', () => {
+    // PNG de 1×1 px.
+    const PNG =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+    it('sube logo y banner y se ven en la página pública', async () => {
+      const a = await createBusiness(http);
+      const up = await http()
+        .post(`${a.base}/media`)
+        .set(a.auth)
+        .send({ dataUrl: PNG });
+      expect(up.status).toBe(201);
+      const img = await http().get(`/api/public/media/${up.body.id}`);
+      expect(img.status).toBe(200);
+      expect(img.headers['content-type']).toBe('image/png');
+      expect(img.headers['cross-origin-resource-policy']).toBe('cross-origin');
+      await http()
+        .patch(`${a.base}/settings`)
+        .set(a.auth)
+        .send({
+          logoUrl: up.body.url,
+          bannerUrl: up.body.url,
+          brandColor: '#1d4ed8',
+        });
+      const pub = await http().get(`/api/public/businesses/${a.slug}`);
+      expect(pub.body.business).toMatchObject({
+        logoUrl: up.body.url,
+        bannerUrl: up.body.url,
+        brandColor: '#1d4ed8',
+      });
+      expect(
+        (
+          await http()
+            .post(`${a.base}/media`)
+            .set(a.auth)
+            .send({ dataUrl: 'data:text/html;base64,PGgxPg==' })
+        ).status,
+      ).toBe(400);
+    });
+
+    it('suma productos y servicios al turno, cobra el resto y descuenta stock', async () => {
+      const a = await createBusiness(http);
+      const branch = (
+        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
+      ).id;
+      const product = (
+        await http()
+          .post(`${a.base}/inventory/products`)
+          .set(a.auth)
+          .send({ name: 'Cera', priceCents: 200000 })
+      ).body;
+      await http()
+        .post(`${a.base}/inventory/movements`)
+        .set(a.auth)
+        .send({
+          productId: product.id,
+          branchId: branch,
+          type: 'PURCHASE',
+          quantity: 5,
+        });
+      const extra = (
+        await http()
+          .post(`${a.base}/services`)
+          .set(a.auth)
+          .send({ name: 'Barba', durationMinutes: 15, priceCents: 500000 })
+      ).body;
+      const booking = await book(a, (await slots(a))[3]);
+      expect(booking.status).toBe(201);
+      const b = `${a.base}/bookings/${booking.body.id}`;
+
+      await http()
+        .post(`${b}/items`)
+        .set(a.auth)
+        .send({ productId: product.id, quantity: 2 });
+      const bill = await http()
+        .post(`${b}/items`)
+        .set(a.auth)
+        .send({ serviceId: extra.id, quantity: 1 });
+      // Corte 10.000 + 2 × Cera 2.000 + Barba 5.000
+      expect(bill.body).toMatchObject({
+        totalCents: 1900000,
+        paidCents: 0,
+        dueCents: 1900000,
+      });
+
+      // Paga 15.000 con posnet; el resto queda en su cuenta corriente.
+      const paid = await http()
+        .post(`${b}/checkout`)
+        .set(a.auth)
+        .send({ method: 'CARD', amountCents: 1500000 });
+      expect(paid.status).toBe(200);
+      expect(paid.body).toMatchObject({
+        paidCents: 1500000,
+        onAccountCents: 400000,
+        dueCents: 0,
+        status: 'COMPLETED',
+      });
+      const stock = await db.productStock.findFirstOrThrow({
+        where: { productId: product.id },
+      });
+      expect(stock.quantity).toBe(3);
+      expect(
+        (
+          await http()
+            .post(`${b}/items`)
+            .set(a.auth)
+            .send({ productId: product.id, quantity: 1 })
+        ).status,
+      ).toBe(409);
+    });
+
+    it('catálogo online: pedido para retirar, cobro en el local y entrega', async () => {
+      const a = await createBusiness(http);
+      const branch = (
+        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
+      ).id;
+      const product = (
+        await http()
+          .post(`${a.base}/inventory/products`)
+          .set(a.auth)
+          .send({
+            name: 'Shampoo',
+            priceCents: 800000,
+            onlineAvailable: true,
+            description: 'Para todo tipo de pelo',
+          })
+      ).body;
+      await http()
+        .post(`${a.base}/inventory/products`)
+        .set(a.auth)
+        .send({ name: 'Interno', priceCents: 100 });
+      await http()
+        .post(`${a.base}/inventory/movements`)
+        .set(a.auth)
+        .send({
+          productId: product.id,
+          branchId: branch,
+          type: 'PURCHASE',
+          quantity: 2,
+        });
+
+      const catalog = await http().get(
+        `/api/public/businesses/${a.slug}/catalog`,
+      );
+      expect(catalog.body.products).toEqual([
+        expect.objectContaining({
+          name: 'Shampoo',
+          inStock: true,
+          description: 'Para todo tipo de pelo',
+        }),
+      ]);
+      const customer = {
+        firstName: 'Mia',
+        lastName: 'R',
+        email: `mia-${Date.now()}@e2e.test`,
+        phone: '1155551111',
+      };
+      expect(
+        (
+          await http()
+            .post(`/api/public/businesses/${a.slug}/orders`)
+            .send({
+              customer,
+              items: [{ productId: product.id, quantity: 3 }],
+              paymentMode: 'IN_STORE',
+            })
+        ).status,
+      ).toBe(409);
+      // Sin Mercado Pago conectado no se ofrece el pago online.
+      expect(
+        (
+          await http()
+            .post(`/api/public/businesses/${a.slug}/orders`)
+            .send({
+              customer,
+              items: [{ productId: product.id, quantity: 1 }],
+              paymentMode: 'ONLINE',
+            })
+        ).status,
+      ).toBe(400);
+      const placed = await http()
+        .post(`/api/public/businesses/${a.slug}/orders`)
+        .send({
+          customer,
+          items: [{ productId: product.id, quantity: 2 }],
+          paymentMode: 'IN_STORE',
+        });
+      expect(placed.status).toBe(201);
+      expect(
+        (await http().get(`/api/public/orders/${placed.body.token}`)).body,
+      ).toMatchObject({
+        status: 'PLACED',
+        totalCents: 1600000,
+      });
+
+      const order = (await http().get(`${a.base}/orders`).set(a.auth)).body[0];
+      expect(
+        (
+          await http()
+            .post(`${a.base}/orders/${order.id}/deliver`)
+            .set(a.auth)
+            .send({})
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await http()
+            .post(`${a.base}/orders/${order.id}/pay`)
+            .set(a.auth)
+            .send({ method: 'TRANSFER' })
+        ).body.status,
+      ).toBe('PAID');
+      expect(
+        (
+          await http()
+            .post(`${a.base}/orders/${order.id}/deliver`)
+            .set(a.auth)
+            .send({})
+        ).body.status,
+      ).toBe('DELIVERED');
+      const stock = await db.productStock.findFirstOrThrow({
+        where: { productId: product.id },
+      });
+      expect(stock.quantity).toBe(0);
+      const income = await db.cashMovement.findFirstOrThrow({
+        where: { orderId: order.id },
+      });
+      expect(income).toMatchObject({
+        method: 'TRANSFER',
+        amountCents: 1600000,
+      });
+    });
+
+    it('pedido pagado online con Mercado Pago queda pago y entra a la caja', async () => {
+      const a = await createBusiness(http);
+      await connectMercadoPago(a, `cuenta-cat-${Date.now()}`);
+      const branch = (
+        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
+      ).id;
+      const product = (
+        await http()
+          .post(`${a.base}/inventory/products`)
+          .set(a.auth)
+          .send({ name: 'Peine', priceCents: 300000, onlineAvailable: true })
+      ).body;
+      await http()
+        .post(`${a.base}/inventory/movements`)
+        .set(a.auth)
+        .send({
+          productId: product.id,
+          branchId: branch,
+          type: 'PURCHASE',
+          quantity: 1,
+        });
+      expect(
+        (await http().get(`/api/public/businesses/${a.slug}/catalog`)).body
+          .onlinePayment,
+      ).toBe(true);
+      const placed = await http()
+        .post(`/api/public/businesses/${a.slug}/orders`)
+        .send({
+          customer: {
+            firstName: 'Leo',
+            lastName: 'P',
+            email: `leo-${Date.now()}@e2e.test`,
+            phone: '1155552222',
+          },
+          items: [{ productId: product.id, quantity: 1 }],
+          paymentMode: 'ONLINE',
+        });
+      expect(placed.status).toBe(201);
+      const pref = (placed.body.checkoutUrl as string).split('/').pop();
+      await http()
+        .post(`/api/dev/payments/preferences/${pref}/pay`)
+        .send({ result: 'approved' });
+      await sleep(300);
+      expect(
+        (await http().get(`/api/public/orders/${placed.body.token}`)).body
+          .status,
+      ).toBe('PAID');
+      const order = await db.order.findUniqueOrThrow({
+        where: { publicToken: placed.body.token },
+      });
+      expect(
+        await db.cashMovement.count({
+          where: { orderId: order.id, method: 'MERCADOPAGO', type: 'INCOME' },
+        }),
+      ).toBe(1);
+    });
+  });
+
   describe('Panel Super Admin', () => {
     it('cambia el plan de una empresa (subir y bajar) y queda auditado', async () => {
       const admin = await createBusiness(http, 'starter');

@@ -163,6 +163,85 @@ export class PaymentsService {
     }
   }
 
+  /** Cobro online de un pedido del catálogo (el pedido queda esperando el pago). */
+  async startOrderCheckout(orderId: string) {
+    const order = await this.prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      include: {
+        customer: { select: { firstName: true, lastName: true, email: true } },
+      },
+    });
+    const business = await this.prisma.business.findUniqueOrThrow({
+      where: { id: order.businessId },
+      select: { name: true, currency: true, paymentHoldMinutes: true },
+    });
+    const expiresAt = new Date(
+      Date.now() + Math.max(business.paymentHoldMinutes, 30) * 60_000,
+    );
+    const payment = await this.prisma.payment.create({
+      data: {
+        businessId: order.businessId,
+        orderId,
+        customerId: order.customerId,
+        provider: this.provider.name,
+        kind: 'FULL',
+        amountCents: order.totalCents,
+        currency: business.currency,
+        expiresAt,
+      },
+    });
+    try {
+      const token = await this.connections.accessToken(order.businessId);
+      const api = this.config.get<string>(
+        'API_PUBLIC_URL',
+        'http://localhost:4000/api',
+      );
+      const frontend = this.config.get<string>(
+        'FRONTEND_URL',
+        'http://localhost:3000',
+      );
+      const pref = await this.provider.createPreference(token, {
+        paymentId: payment.id,
+        title: `Pedido #${order.number} · ${business.name}`,
+        amountCents: order.totalCents,
+        currency: business.currency,
+        payer: {
+          email: order.customer.email,
+          name: `${order.customer.firstName} ${order.customer.lastName}`,
+        },
+        expiresAt,
+        notificationUrl: `${api}/webhooks/payments/${this.provider.name}?business=${order.businessId}`,
+        backUrl: `${frontend}/pedido/${order.publicToken}`,
+      });
+      return this.prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          providerPreferenceId: pref.preferenceId,
+          checkoutUrl: pref.checkoutUrl,
+        },
+      });
+    } catch (e) {
+      if (e instanceof MerchantAuthError)
+        await this.connections.markAuthError(order.businessId, e.message);
+      this.logger.error(
+        `No se pudo crear el cobro del pedido ${orderId}: ${(e as Error).message}`,
+      );
+      await this.prisma.$transaction([
+        this.prisma.payment.update({
+          where: { id: payment.id },
+          data: { status: 'CANCELED', statusDetail: 'checkout_failed' },
+        }),
+        this.prisma.order.update({
+          where: { id: orderId },
+          data: { status: 'CANCELED' },
+        }),
+      ]);
+      throw new BadGatewayException(
+        'No pudimos iniciar el pago. Probá de nuevo en unos minutos.',
+      );
+    }
+  }
+
   // ——— Webhooks ———
 
   async ingestWebhook(
@@ -335,9 +414,19 @@ export class PaymentsService {
       if (next === 'APPROVED') {
         // Ingreso en la caja (Mercado Pago, fuera del efectivo).
         await this.cash.recordOnlinePayment(tx, current, 'INCOME');
-        if (current.booking.status === 'PENDING') {
+        if (current.orderId) {
+          await tx.order.updateMany({
+            where: {
+              id: current.orderId,
+              status: { in: ['PENDING_PAYMENT', 'CANCELED'] },
+            },
+            data: { status: 'PAID' },
+          });
+        } else if (!current.booking) {
+          return;
+        } else if (current.booking.status === 'PENDING') {
           await tx.booking.update({
-            where: { id: current.bookingId },
+            where: { id: current.booking.id },
             data: { status: 'CONFIRMED' },
           });
           confirmed = true;
@@ -354,11 +443,12 @@ export class PaymentsService {
       }
     });
 
-    if (reactivate) {
+    if (reactivate && payment.bookingId) {
       if (await this.tryReactivate(payment.bookingId)) confirmed = true;
       else await this.refundLatePayment(businessId, payment.id, remote.id);
     }
-    if (confirmed) await this.notifications.bookingConfirmed(payment.bookingId);
+    if (confirmed && payment.bookingId)
+      await this.notifications.bookingConfirmed(payment.bookingId);
     return true;
   }
 
@@ -370,9 +460,11 @@ export class PaymentsService {
         status: { in: ['PENDING', 'REJECTED'] },
         expiresAt: { lt: now },
       },
-      select: { id: true, bookingId: true },
+      select: { id: true, bookingId: true, orderId: true },
     });
     if (!expired.length) return 0;
+    const ids = (values: (string | null)[]) =>
+      values.filter((v): v is string => v !== null);
     await this.prisma.$transaction([
       this.prisma.payment.updateMany({
         where: {
@@ -383,8 +475,15 @@ export class PaymentsService {
       }),
       this.prisma.booking.updateMany({
         where: {
-          id: { in: expired.map((p) => p.bookingId) },
+          id: { in: ids(expired.map((p) => p.bookingId)) },
           status: 'PENDING',
+        },
+        data: { status: 'CANCELED' },
+      }),
+      this.prisma.order.updateMany({
+        where: {
+          id: { in: ids(expired.map((p) => p.orderId)) },
+          status: 'PENDING_PAYMENT',
         },
         data: { status: 'CANCELED' },
       }),

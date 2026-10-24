@@ -221,6 +221,50 @@ export class InventoryService {
   }
 
   /**
+   * Descuenta stock por una venta hecha fuera del inventario (cuenta de un turno
+   * o pedido del catálogo) dentro de la transacción de quien vende.
+   */
+  async consume(
+    tx: Prisma.TransactionClient,
+    sale: {
+      businessId: string;
+      branchId: string;
+      productId: string;
+      productName: string;
+      quantity: number;
+      unitPriceCents: number;
+      cashMovementId?: string | null;
+      customerId?: string | null;
+      userId?: string | null;
+      note?: string;
+    },
+  ) {
+    try {
+      await this.applyDelta(tx, sale.productId, sale.branchId, -sale.quantity);
+    } catch (e) {
+      if (isNegativeStock(e))
+        throw new ConflictException(
+          `No hay stock suficiente de ${sale.productName}`,
+        );
+      throw e;
+    }
+    await tx.inventoryMovement.create({
+      data: {
+        businessId: sale.businessId,
+        productId: sale.productId,
+        branchId: sale.branchId,
+        type: 'SALE',
+        quantity: -sale.quantity,
+        unitPriceCents: sale.unitPriceCents,
+        cashMovementId: sale.cashMovementId ?? null,
+        customerId: sale.customerId ?? null,
+        createdById: sale.userId ?? null,
+        note: sale.note,
+      },
+    });
+  }
+
+  /**
    * Suma o resta stock de forma atómica. Los ingresos usan upsert; los egresos
    * un UPDATE condicional (solo si alcanza), porque Postgres evalúa la check
    * constraint sobre la fila que intentaría insertar aunque haya conflicto.

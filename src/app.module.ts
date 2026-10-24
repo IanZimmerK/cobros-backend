@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { OrdersModule } from './orders/orders.module';
+import { CheckoutModule } from './checkout/checkout.module';
+import { MediaModule } from './media/media.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AdminModule } from './admin/admin.module';
@@ -29,6 +32,9 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     ScheduleModule.forRoot(),
     PrismaModule,
+    MediaModule,
+    CheckoutModule,
+    OrdersModule,
     SubscriptionsModule,
     BillingModule,
     NotificationsModule,

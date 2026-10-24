@@ -20,7 +20,8 @@ export interface NewMovement {
   method: PaymentMethod;
   amountCents: number;
   concept: string;
-  bookingId?: string;
+  bookingId?: string | null;
+  orderId?: string | null;
   customerId?: string;
   paymentId?: string;
 }
@@ -166,7 +167,8 @@ export class CashService {
     payment: {
       id: string;
       businessId: string;
-      bookingId: string;
+      bookingId: string | null;
+      orderId: string | null;
       customerId: string;
       amountCents: number;
       kind: string;
@@ -181,8 +183,9 @@ export class CashService {
       type,
       method: 'MERCADOPAGO',
       amountCents: payment.amountCents,
-      concept: `${type === 'INCOME' ? 'Cobro online' : 'Devolución online'} (${payment.kind === 'DEPOSIT' ? 'seña' : 'total'})`,
+      concept: `${type === 'INCOME' ? 'Cobro online' : 'Devolución online'} (${payment.orderId ? 'pedido del catálogo' : payment.kind === 'DEPOSIT' ? 'seña' : 'total'})`,
       bookingId: payment.bookingId,
+      orderId: payment.orderId,
       customerId: payment.customerId,
       paymentId: payment.id,
     });

@@ -100,7 +100,7 @@ export class ConnectionsService {
     await this.prisma.$transaction(async (tx) => {
       const pending = await tx.payment.findMany({
         where: { businessId, status: { in: ['PENDING', 'REJECTED'] } },
-        select: { id: true, bookingId: true },
+        select: { id: true, bookingId: true, orderId: true },
       });
       await tx.payment.updateMany({
         where: { id: { in: pending.map((p) => p.id) } },
@@ -108,8 +108,15 @@ export class ConnectionsService {
       });
       await tx.booking.updateMany({
         where: {
-          id: { in: pending.map((p) => p.bookingId) },
+          id: { in: ids(pending.map((p) => p.bookingId)) },
           status: 'PENDING',
+        },
+        data: { status: 'CANCELED' },
+      });
+      await tx.order.updateMany({
+        where: {
+          id: { in: ids(pending.map((p) => p.orderId)) },
+          status: 'PENDING_PAYMENT',
         },
         data: { status: 'CANCELED' },
       });
@@ -228,3 +235,6 @@ export class ConnectionsService {
     });
   }
 }
+
+const ids = (values: (string | null)[]) =>
+  values.filter((v): v is string => v !== null);

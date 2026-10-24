@@ -164,15 +164,18 @@ model User {
 }
 
 model Business {
-  id        String           @id @default(uuid())
-  name      String
-  slug      String           @unique
-  category  BusinessCategory @default(OTHER)
-  timezone  String           @default("America/Argentina/Buenos_Aires")
-  currency  String           @default("ARS")
-  logoUrl   String?
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id         String           @id @default(uuid())
+  name       String
+  slug       String           @unique
+  category   BusinessCategory @default(OTHER)
+  timezone   String           @default("America/Argentina/Buenos_Aires")
+  currency   String           @default("ARS")
+  logoUrl    String?
+  bannerUrl  String?
+  /// Color principal de la página de reservas (#rrggbb).
+  brandColor String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
 
   // Datos públicos y reglas del portal de reservas (Sprint 5)
   description               String?
@@ -367,6 +370,7 @@ model Customer {
   bookings       Booking[]
   accountEntries CustomerAccountEntry[]
   cashMovements  CashMovement[]
+  orders         Order[]
 
   @@unique([businessId, email])
   @@index([businessId])
@@ -375,22 +379,24 @@ model Customer {
 // La prevención de doble reserva (Sprint 4) se garantiza con exclusion
 // constraints de Postgres (migración 20261023000000_booking_no_overlap).
 model Booking {
-  id          String        @id @default(uuid())
-  businessId  String
-  branchId    String?
-  serviceId   String
-  staffId     String?
-  resourceId  String?
-  customerId  String
-  startsAt    DateTime
-  endsAt      DateTime
-  status      BookingStatus @default(PENDING)
-  source      BookingSource @default(PANEL)
+  id           String        @id @default(uuid())
+  businessId   String
+  branchId     String?
+  serviceId    String
+  staffId      String?
+  resourceId   String?
+  customerId   String
+  startsAt     DateTime
+  endsAt       DateTime
+  status       BookingStatus @default(PENDING)
+  source       BookingSource @default(PANEL)
   // Enlace privado con el que el cliente consulta, cancela o reprograma su turno.
-  manageToken String?       @unique
-  notes       String?
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  manageToken  String?       @unique
+  notes        String?
+  // Momento en que se cobró la cuenta del turno (servicio + agregados).
+  checkedOutAt DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
 
   business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
   branch        Branch?        @relation(fields: [branchId], references: [id])
@@ -401,6 +407,7 @@ model Booking {
   payments      Payment[]
   cashMovements CashMovement[]
   notifications Notification[]
+  items         BookingItem[]
 
   @@index([businessId, startsAt])
 }
@@ -441,7 +448,9 @@ model OAuthState {
 model Payment {
   id                   String        @id @default(uuid())
   businessId           String
-  bookingId            String
+  // Un cobro online es de una reserva o de un pedido del catálogo.
+  bookingId            String?
+  orderId              String?
   customerId           String
   provider             String
   kind                 PaymentKind
@@ -459,7 +468,8 @@ model Payment {
   updatedAt            DateTime      @updatedAt
 
   business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  booking  Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking  Booking?        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  order    Order?          @relation(fields: [orderId], references: [id], onDelete: Cascade)
   refunds  PaymentRefund[]
 
   @@index([businessId, createdAt])
@@ -676,6 +686,7 @@ model CashMovement {
   customerId  String?
   // Cobro online que originó el movimiento (uno por tipo: el cobro y su devolución).
   paymentId   String?
+  orderId     String?
   createdById String?
   createdAt   DateTime         @default(now())
 
@@ -737,21 +748,27 @@ model Notification {
 
 // Producto a la venta o insumo, con stock por sucursal.
 model Product {
-  id         String   @id @default(uuid())
-  businessId String
-  name       String
-  sku        String?
-  priceCents Int
-  costCents  Int?
+  id              String   @id @default(uuid())
+  businessId      String
+  name            String
+  sku             String?
+  priceCents      Int
+  costCents       Int?
   // Alerta cuando el stock de una sucursal queda en este valor o menos.
-  minStock   Int      @default(0)
-  active     Boolean  @default(true)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  minStock        Int      @default(0)
+  // Catálogo online: foto, descripción y si se ofrece en la página del negocio.
+  description     String?
+  imageUrl        String?
+  onlineAvailable Boolean  @default(false)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
-  business  Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  stock     ProductStock[]
-  movements InventoryMovement[]
+  business     Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  stock        ProductStock[]
+  movements    InventoryMovement[]
+  bookingItems BookingItem[]
+  orderItems   OrderItem[]
 
   @@unique([businessId, sku])
   @@index([businessId])
@@ -814,4 +831,91 @@ model SalesLead {
   updatedAt  DateTime   @updatedAt
 
   @@index([status, createdAt])
+}
+
+/// Imagen subida por un negocio (logo, banner, fotos del catálogo).
+model MediaAsset {
+  id         String   @id @default(uuid())
+  businessId String
+  mimeType   String
+  size       Int
+  data       Bytes
+  createdAt  DateTime @default(now())
+
+  @@index([businessId])
+}
+
+enum BookingItemKind {
+  PRODUCT
+  SERVICE
+}
+
+/// Algo que se suma a la cuenta de un turno mientras se atiende al cliente.
+model BookingItem {
+  id             String          @id @default(uuid())
+  businessId     String
+  bookingId      String
+  kind           BookingItemKind
+  productId      String?
+  serviceId      String?
+  name           String
+  quantity       Int
+  unitPriceCents Int
+  createdById    String?
+  createdAt      DateTime        @default(now())
+
+  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id])
+
+  @@index([bookingId])
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT // esperando el pago online
+  PLACED // a pagar en el local
+  PAID
+  DELIVERED
+  CANCELED
+}
+
+enum OrderPaymentMode {
+  IN_STORE
+  ONLINE
+}
+
+/// Pedido del catálogo online: se retira en el local; se paga ahí o por Mercado Pago.
+model Order {
+  id          String           @id @default(uuid())
+  businessId  String
+  branchId    String?
+  customerId  String
+  number      Int
+  status      OrderStatus
+  paymentMode OrderPaymentMode
+  totalCents  Int
+  notes       String?
+  // Enlace privado para que el cliente vea el estado de su pedido.
+  publicToken String           @unique
+  deliveredAt DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  customer Customer    @relation(fields: [customerId], references: [id])
+  items    OrderItem[]
+  payments Payment[]
+
+  @@unique([businessId, number])
+  @@index([businessId, createdAt])
+}
+
+model OrderItem {
+  id             String @id @default(uuid())
+  orderId        String
+  productId      String
+  name           String
+  quantity       Int
+  unitPriceCents Int
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
 }
