@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateBranchDto,
@@ -49,6 +53,7 @@ export class CatalogService {
     businessId: string,
     { staffIds, ...dto }: CreateServiceDto,
   ) {
+    this.assertDeposit(dto.priceCents, dto.depositCents ?? 0);
     await this.assertStaffOwned(businessId, staffIds);
     return this.prisma.service.create({
       data: {
@@ -64,7 +69,14 @@ export class CatalogService {
     id: string,
     { staffIds, ...dto }: UpdateServiceDto,
   ) {
-    await this.owned('service', businessId, id);
+    const current = await this.prisma.service.findFirst({
+      where: { id, businessId },
+    });
+    if (!current) throw new NotFoundException('Servicio inexistente');
+    this.assertDeposit(
+      dto.priceCents ?? current.priceCents,
+      dto.depositCents ?? current.depositCents,
+    );
     await this.assertStaffOwned(businessId, staffIds);
     return this.prisma.service.update({
       where: { id },
@@ -111,6 +123,14 @@ export class CatalogService {
     await this.owned('resource', businessId, id);
     if (dto.branchId) await this.owned('branch', businessId, dto.branchId);
     return this.prisma.resource.update({ where: { id }, data: dto });
+  }
+
+  private assertDeposit(priceCents: number, depositCents: number) {
+    if (depositCents > priceCents) {
+      throw new BadRequestException(
+        'La seña no puede superar el precio del servicio',
+      );
+    }
   }
 
   private async owned(

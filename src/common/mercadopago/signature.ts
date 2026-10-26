@@ -53,7 +53,11 @@ export function verifyMercadoPagoNotification(
     throw new InvalidWebhookSignatureError();
   }
   const tsMs = Number(ts) < 1e12 ? Number(ts) * 1000 : Number(ts);
-  if (Math.abs(now - tsMs) > MAX_SIGNATURE_AGE_MS) {
+  if (
+    !/^\d+$/.test(ts) ||
+    !Number.isFinite(tsMs) ||
+    Math.abs(now - tsMs) > MAX_SIGNATURE_AGE_MS
+  ) {
     throw new InvalidWebhookSignatureError();
   }
 

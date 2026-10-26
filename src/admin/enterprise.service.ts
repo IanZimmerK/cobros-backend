@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MemberRole, Prisma } from '@prisma/client';
+import { MemberRole } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
@@ -137,7 +137,7 @@ export class EnterpriseService {
             plan: customPlan.code,
             owner: email,
             ownerExisting: !!owner,
-          } as Prisma.InputJsonObject,
+          },
         },
       });
       return { business, invitation };

@@ -14,7 +14,7 @@ import {
   MinLength,
 } from 'class-validator';
 
-const MAX_CENTS = 100_000_000_00; // 100 millones
+const MAX_CENTS = 2_147_483_647; // Límite de PostgreSQL integer
 
 export class OpenCashDto {
   @IsInt() @Min(0) @Max(MAX_CENTS) openingCents!: number;

@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import {
   BadRequestException,
   ConflictException,
@@ -135,10 +136,7 @@ export class BillingService {
         createdById: actor.sub,
       },
     });
-    const frontend = this.config.get<string>(
-      'FRONTEND_URL',
-      'http://localhost:3000',
-    );
+    const frontend = frontendUrl(this.config);
     const created = await this.provider.createCheckout({
       checkoutId: checkout.id,
       reason: `TURNIX ${plan.name} · ${business.name}`,

@@ -7,6 +7,7 @@ import {
   IsString,
   IsUUID,
   ValidateNested,
+  IsObject,
 } from 'class-validator';
 import {
   RangeQuery,
@@ -22,6 +23,7 @@ export class CreateBookingDto extends TargetQuery {
   @IsOptional() @IsUUID() customerId?: string;
 
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => CreateCustomerDto)
   customer?: CreateCustomerDto;

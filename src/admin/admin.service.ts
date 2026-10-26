@@ -415,7 +415,7 @@ export class AdminService {
           action: 'plan.updated',
           entity: 'plan',
           entityId: plan.id,
-          metadata: { code, reason, changed } as Prisma.InputJsonObject,
+          metadata: { code, reason, changed },
         },
       });
       return p;

@@ -696,6 +696,7 @@ model CashMovement {
   customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
   @@unique([paymentId, type])
+  @@index([orderId])
   @@index([businessId, createdAt])
 }
 
@@ -918,4 +919,6 @@ model OrderItem {
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
 }

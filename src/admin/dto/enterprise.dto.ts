@@ -15,6 +15,8 @@ import {
   Min,
   MinLength,
   ValidateNested,
+  IsObject,
+  IsDefined,
 } from 'class-validator';
 import { PLAN_FEATURES } from './admin.dto';
 
@@ -40,7 +42,7 @@ export class LeadsQuery {
 /** Condiciones del plan a medida que se arma para la empresa. */
 class CustomPlanDto {
   @IsInt() @Min(0) @Max(1_000_000_000) monthlyPriceCents!: number;
-  @IsInt() @Min(0) @Max(10_000_000_000) yearlyPriceCents!: number;
+  @IsInt() @Min(0) @Max(2_147_483_647) yearlyPriceCents!: number;
   @IsInt() @Min(1) @Max(10_000) maxStaff!: number;
   @IsInt() @Min(1) @Max(10_000) maxMembers!: number;
   @IsInt() @Min(1) @Max(10_000) maxBranches!: number;
@@ -60,7 +62,11 @@ export class CreateCustomBusinessDto {
   @IsString({ each: true })
   @MaxLength(80, { each: true })
   branches?: string[];
-  @ValidateNested() @Type(() => CustomPlanDto) plan!: CustomPlanDto;
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => CustomPlanDto)
+  plan!: CustomPlanDto;
   /** Días de prueba; si no se indica, arranca activa por `months` meses. */
   @IsOptional() @IsInt() @Min(1) @Max(90) trialDays?: number;
   @IsOptional() @IsInt() @Min(1) @Max(36) months?: number;

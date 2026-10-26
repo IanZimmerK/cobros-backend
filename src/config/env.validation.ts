@@ -24,12 +24,29 @@ export function validateEnv(
       );
     }
     for (const k of ['FRONTEND_URL', 'API_PUBLIC_URL']) {
-      if (!get(k).startsWith('https://'))
-        errors.push(`${k} debe usar https en producción`);
+      const urls = k === 'FRONTEND_URL' ? get(k).split(',') : [get(k)];
+      for (const value of urls) {
+        try {
+          const url = new URL(value.trim());
+          if (
+            url.protocol !== 'https:' ||
+            url.username ||
+            url.password ||
+            url.search ||
+            url.hash ||
+            (k === 'FRONTEND_URL' && url.pathname !== '/')
+          )
+            throw new Error();
+        } catch {
+          errors.push(`${k} debe contener URLs https válidas en producción`);
+        }
+      }
     }
     for (const k of ['BILLING_PROVIDER', 'PAYMENTS_PROVIDER']) {
       if ((get(k) || 'fake') === 'fake')
         errors.push(`${k} no puede ser el simulador en producción`);
+      else if (get(k) !== 'mercadopago')
+        errors.push(`${k} debe ser mercadopago`);
     }
   }
 

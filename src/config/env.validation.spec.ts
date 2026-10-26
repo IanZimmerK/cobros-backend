@@ -34,4 +34,25 @@ describe('validateEnv', () => {
     expect(run({ FRONTEND_URL: 'http://turnix.app' })).toThrow('https');
     expect(run({ PAYMENTS_PROVIDER: 'fake' })).toThrow('simulador');
   });
+  it('valida todos los orígenes CORS y el proveedor', () => {
+    expect(() =>
+      validateEnv({
+        ...prod,
+        FRONTEND_URL: 'https://turnix.app, https://preview.turnix.app',
+      }),
+    ).not.toThrow();
+    for (const value of [
+      'https://turnix.app,http://insecure.test',
+      'https://',
+      'https://turnix.app/path',
+      'https://user:password@turnix.app',
+    ]) {
+      expect(() => validateEnv({ ...prod, FRONTEND_URL: value })).toThrow(
+        'https',
+      );
+    }
+    expect(() => validateEnv({ ...prod, PAYMENTS_PROVIDER: 'typo' })).toThrow(
+      'mercadopago',
+    );
+  });
 });

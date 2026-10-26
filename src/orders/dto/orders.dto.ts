@@ -4,6 +4,8 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsDefined,
+  ArrayUnique,
   IsEnum,
   IsIn,
   IsInt,
@@ -14,6 +16,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  IsObject,
 } from 'class-validator';
 import { COUNTER_METHODS } from '../../checkout/dto/checkout.dto';
 import { PublicCustomerDto } from '../../public/dto/public.dto';
@@ -25,10 +28,16 @@ class OrderItemDto {
 
 /** Pedido del catálogo online (se retira en el local). */
 export class CreateOrderDto {
-  @ValidateNested() @Type(() => PublicCustomerDto) customer!: PublicCustomerDto;
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => PublicCustomerDto)
+  customer!: PublicCustomerDto;
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(30)
+  @ArrayUnique((item: OrderItemDto) => item.productId)
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items!: OrderItemDto[];

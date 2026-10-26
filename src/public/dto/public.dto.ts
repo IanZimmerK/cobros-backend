@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsDateString,
+  IsDefined,
   IsEmail,
   IsOptional,
   IsString,
@@ -8,6 +9,7 @@ import {
   MaxLength,
   MinLength,
   ValidateNested,
+  IsObject,
 } from 'class-validator';
 import { TargetQuery } from '../../availability/dto/availability.dto';
 
@@ -22,6 +24,8 @@ export class PublicBookingDto extends TargetQuery {
   @IsUUID() serviceId!: string;
   @IsDateString() startsAt!: string;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => PublicCustomerDto)
   customer!: PublicCustomerDto;

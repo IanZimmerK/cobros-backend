@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import {
   Body,
   Controller,
@@ -76,10 +77,7 @@ export class PaymentsController {
     @Query('state') state: string | undefined,
     @Res() res: Response,
   ) {
-    const frontend = this.config.get<string>(
-      'FRONTEND_URL',
-      'http://localhost:3000',
-    );
+    const frontend = frontendUrl(this.config);
     if (!code || !state) return res.redirect(`${frontend}/panel?mp=error`);
     try {
       const businessId = await this.connections.complete(code, state);

@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
@@ -34,7 +35,7 @@ function merchantProvider(config: ConfigService): MerchantProvider {
   }
   return new FakeMerchantProvider(
     config.get('FAKE_PAYMENTS_SECRET', 'turnix-fake-payments'),
-    config.get('FRONTEND_URL', 'http://localhost:3000'),
+    frontendUrl(config),
   );
 }
 

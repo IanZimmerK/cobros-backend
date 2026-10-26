@@ -23,8 +23,33 @@ export class MediaService {
       throw new BadRequestException('La imagen tiene que ser JPG, PNG o WebP');
     }
     const data = Buffer.from(match[2], 'base64');
+    if (!data.length || data.toString('base64') !== match[2]) {
+      throw new BadRequestException('El contenido base64 no es válido');
+    }
     if (data.length > MAX_BYTES) {
       throw new BadRequestException('La imagen no puede pesar más de 2 MB');
+    }
+    const signatures: Record<string, boolean> = {
+      'image/jpeg':
+        data.length >= 4 &&
+        data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) &&
+        data.subarray(-2).equals(Buffer.from([0xff, 0xd9])),
+      'image/png':
+        data.length >= 24 &&
+        data
+          .subarray(0, 8)
+          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+        data.toString('ascii', 12, 16) === 'IHDR',
+      'image/webp':
+        data.length >= 16 &&
+        data.toString('ascii', 0, 4) === 'RIFF' &&
+        data.toString('ascii', 8, 12) === 'WEBP' &&
+        data.readUInt32LE(4) === data.length - 8,
+    };
+    if (!signatures[match[1]]) {
+      throw new BadRequestException(
+        'El contenido no coincide con el formato de imagen',
+      );
     }
     const asset = await this.prisma.mediaAsset.create({
       data: { businessId, mimeType: match[1], size: data.length, data },

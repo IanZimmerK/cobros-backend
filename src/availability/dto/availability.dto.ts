@@ -10,6 +10,7 @@ import {
   Max,
   Min,
   ValidateNested,
+  IsObject,
 } from 'class-validator';
 
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,6 +29,7 @@ export class WeeklyRuleDto {
 
 export class ReplaceRulesDto extends TargetQuery {
   @IsArray()
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => WeeklyRuleDto)
   rules!: WeeklyRuleDto[];

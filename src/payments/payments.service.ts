@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import {
   BadGatewayException,
   BadRequestException,
@@ -117,10 +118,7 @@ export class PaymentsService {
         'API_PUBLIC_URL',
         'http://localhost:4000/api',
       );
-      const frontend = this.config.get<string>(
-        'FRONTEND_URL',
-        'http://localhost:3000',
-      );
+      const frontend = frontendUrl(this.config);
       const pref = await this.provider.createPreference(token, {
         paymentId: payment.id,
         title: `${requirement.kind === 'DEPOSIT' ? 'Seña' : 'Pago'} · ${booking.service.name} · ${booking.business.name}`,
@@ -196,10 +194,7 @@ export class PaymentsService {
         'API_PUBLIC_URL',
         'http://localhost:4000/api',
       );
-      const frontend = this.config.get<string>(
-        'FRONTEND_URL',
-        'http://localhost:3000',
-      );
+      const frontend = frontendUrl(this.config);
       const pref = await this.provider.createPreference(token, {
         paymentId: payment.id,
         title: `Pedido #${order.number} · ${business.name}`,

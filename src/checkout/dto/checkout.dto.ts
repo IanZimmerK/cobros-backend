@@ -10,7 +10,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 
-const MAX_CENTS = 100_000_000_00;
+const MAX_CENTS = 2_147_483_647;
 
 /** Lo que el local cobra en persona: efectivo, posnet, transferencia u otro. */
 export const COUNTER_METHODS = [

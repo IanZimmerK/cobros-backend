@@ -497,14 +497,11 @@ describe('TURNIX · criterios de aceptación', () => {
       expect(img.status).toBe(200);
       expect(img.headers['content-type']).toBe('image/png');
       expect(img.headers['cross-origin-resource-policy']).toBe('cross-origin');
-      await http()
-        .patch(`${a.base}/settings`)
-        .set(a.auth)
-        .send({
-          logoUrl: up.body.url,
-          bannerUrl: up.body.url,
-          brandColor: '#1d4ed8',
-        });
+      await http().patch(`${a.base}/settings`).set(a.auth).send({
+        logoUrl: up.body.url,
+        bannerUrl: up.body.url,
+        brandColor: '#1d4ed8',
+      });
       const pub = await http().get(`/api/public/businesses/${a.slug}`);
       expect(pub.body.business).toMatchObject({
         logoUrl: up.body.url,
@@ -532,15 +529,12 @@ describe('TURNIX · criterios de aceptación', () => {
           .set(a.auth)
           .send({ name: 'Cera', priceCents: 200000 })
       ).body;
-      await http()
-        .post(`${a.base}/inventory/movements`)
-        .set(a.auth)
-        .send({
-          productId: product.id,
-          branchId: branch,
-          type: 'PURCHASE',
-          quantity: 5,
-        });
+      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
+        productId: product.id,
+        branchId: branch,
+        type: 'PURCHASE',
+        quantity: 5,
+      });
       const extra = (
         await http()
           .post(`${a.base}/services`)
@@ -598,29 +592,23 @@ describe('TURNIX · criterios de aceptación', () => {
         await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
       ).id;
       const product = (
-        await http()
-          .post(`${a.base}/inventory/products`)
-          .set(a.auth)
-          .send({
-            name: 'Shampoo',
-            priceCents: 800000,
-            onlineAvailable: true,
-            description: 'Para todo tipo de pelo',
-          })
+        await http().post(`${a.base}/inventory/products`).set(a.auth).send({
+          name: 'Shampoo',
+          priceCents: 800000,
+          onlineAvailable: true,
+          description: 'Para todo tipo de pelo',
+        })
       ).body;
       await http()
         .post(`${a.base}/inventory/products`)
         .set(a.auth)
         .send({ name: 'Interno', priceCents: 100 });
-      await http()
-        .post(`${a.base}/inventory/movements`)
-        .set(a.auth)
-        .send({
-          productId: product.id,
-          branchId: branch,
-          type: 'PURCHASE',
-          quantity: 2,
-        });
+      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
+        productId: product.id,
+        branchId: branch,
+        type: 'PURCHASE',
+        quantity: 2,
+      });
 
       const catalog = await http().get(
         `/api/public/businesses/${a.slug}/catalog`,
@@ -726,15 +714,12 @@ describe('TURNIX · criterios de aceptación', () => {
           .set(a.auth)
           .send({ name: 'Peine', priceCents: 300000, onlineAvailable: true })
       ).body;
-      await http()
-        .post(`${a.base}/inventory/movements`)
-        .set(a.auth)
-        .send({
-          productId: product.id,
-          branchId: branch,
-          type: 'PURCHASE',
-          quantity: 1,
-        });
+      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
+        productId: product.id,
+        branchId: branch,
+        type: 'PURCHASE',
+        quantity: 1,
+      });
       expect(
         (await http().get(`/api/public/businesses/${a.slug}/catalog`)).body
           .onlinePayment,

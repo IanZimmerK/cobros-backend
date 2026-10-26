@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BillingController } from './billing.controller';
@@ -30,7 +31,7 @@ function providerFactory(config: ConfigService): BillingProvider {
   return new FakeBillingProvider(
     config.get('FAKE_BILLING_SECRET', 'turnix-fake-billing'),
     `http://127.0.0.1:${port}/api/webhooks/billing/fake`,
-    config.get('FRONTEND_URL', 'http://localhost:3000'),
+    frontendUrl(config),
   );
 }
 

@@ -10,15 +10,19 @@ import {
   IsUUID,
   Min,
   MinLength,
+  Max,
+  MaxLength,
+  ArrayMaxSize,
 } from 'class-validator';
 
 export class CreateBranchDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(120)
   name!: string;
 
-  @IsOptional() @IsString() address?: string;
-  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsString() @MaxLength(300) address?: string;
+  @IsOptional() @IsString() @MaxLength(30) phone?: string;
   @IsOptional() @IsBoolean() active?: boolean;
 }
 export class UpdateBranchDto extends PartialType(CreateBranchDto) {}
@@ -26,27 +30,35 @@ export class UpdateBranchDto extends PartialType(CreateBranchDto) {}
 export class CreateServiceDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(120)
   name!: string;
 
-  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsString() @MaxLength(2000) description?: string;
 
   @IsInt()
   @Min(5)
+  @Max(1440)
   durationMinutes!: number;
 
   @IsInt()
   @Min(0)
+  @Max(2_147_483_647)
   priceCents!: number;
 
-  @IsOptional() @IsInt() @Min(0) depositCents?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) depositCents?: number;
   @IsOptional() @IsBoolean() active?: boolean;
-  @IsOptional() @IsArray() @IsUUID('4', { each: true }) staffIds?: string[];
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsUUID('4', { each: true })
+  staffIds?: string[];
 }
 export class UpdateServiceDto extends PartialType(CreateServiceDto) {}
 
 export class CreateStaffDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(120)
   displayName!: string;
 
   @IsOptional() @IsUUID() branchId?: string;
@@ -58,6 +70,7 @@ export class UpdateStaffDto extends PartialType(CreateStaffDto) {}
 export class CreateResourceDto {
   @IsString()
   @MinLength(2)
+  @MaxLength(120)
   name!: string;
 
   @IsOptional() @IsEnum(ResourceType) type?: ResourceType;

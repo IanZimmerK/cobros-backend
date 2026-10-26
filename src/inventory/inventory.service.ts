@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { CashService } from '../cash/cash.service';
+import { assertMoneyRange } from '../common/money';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateProductDto,
@@ -159,6 +160,7 @@ export class InventoryService {
       (t, i) => t + byId.get(i.productId)!.priceCents * i.quantity,
       0,
     );
+    assertMoneyRange(totalCents);
     const concept =
       `Venta: ${dto.items.map((i) => `${i.quantity} × ${byId.get(i.productId)!.name}`).join(', ')}`.slice(
         0,
@@ -239,6 +241,16 @@ export class InventoryService {
       note?: string;
     },
   ) {
+    const [product, branch] = await Promise.all([
+      tx.product.count({
+        where: { id: sale.productId, businessId: sale.businessId },
+      }),
+      tx.branch.count({
+        where: { id: sale.branchId, businessId: sale.businessId, active: true },
+      }),
+    ]);
+    if (!product || !branch)
+      throw new NotFoundException('Producto o sucursal inexistente');
     try {
       await this.applyDelta(tx, sale.productId, sale.branchId, -sale.quantity);
     } catch (e) {

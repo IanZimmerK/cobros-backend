@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/frontend-url';
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { hasWhatsApp } from '../billing/pricing';
@@ -230,10 +231,7 @@ export class NotificationsService {
     scheduledFor = new Date(),
   ) {
     const biz = b.business;
-    const frontend = this.config.get<string>(
-      'FRONTEND_URL',
-      'http://localhost:3000',
-    );
+    const frontend = frontendUrl(this.config);
     const rendered = render(template, {
       businessName: biz.name,
       businessPhone: biz.phone,

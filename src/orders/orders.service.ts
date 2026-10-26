@@ -104,13 +104,26 @@ export class OrdersService {
       0,
     );
 
+    if (
+      !Number.isSafeInteger(totalCents) ||
+      totalCents <= 0 ||
+      totalCents > 2_147_483_647
+    ) {
+      throw new BadRequestException(
+        'El total del pedido está fuera del rango permitido',
+      );
+    }
     const email = dto.customer.email.toLowerCase();
-    const customer = await this.prisma.customer.upsert({
-      where: { businessId_email: { businessId: business.id, email } },
-      update: {},
-      create: { ...dto.customer, email, businessId: business.id },
-    });
     const order = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Business" WHERE id = ${business.id} FOR UPDATE`;
+      // INSERT ON CONFLICT evita la carrera del upsert con update vacío.
+      await tx.customer.createMany({
+        data: [{ ...dto.customer, email, businessId: business.id }],
+        skipDuplicates: true,
+      });
+      const customer = await tx.customer.findUniqueOrThrow({
+        where: { businessId_email: { businessId: business.id, email } },
+      });
       const last = await tx.order.aggregate({
         where: { businessId: business.id },
         _max: { number: true },
@@ -200,6 +213,12 @@ export class OrdersService {
       throw new ConflictException('Este pedido no está pendiente de pago');
     }
     await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.order.updateMany({
+        where: { id, businessId, status: 'PLACED' },
+        data: { status: 'PAID' },
+      });
+      if (!count)
+        throw new ConflictException('Este pedido ya cambió de estado');
       await this.cash.record(tx, businessId, userId, {
         type: 'INCOME',
         method: dto.method,
@@ -208,7 +227,6 @@ export class OrdersService {
         orderId: order.id,
         customerId: order.customerId,
       });
-      await tx.order.update({ where: { id }, data: { status: 'PAID' } });
     });
     return this.find(businessId, id);
   }
@@ -234,11 +252,26 @@ export class OrdersService {
         })
       )?.id;
     if (!branch) throw new ConflictException('El negocio no tiene sucursales');
+    const validBranch = await this.prisma.branch.count({
+      where: { id: branch, businessId, active: true },
+    });
+    if (!validBranch)
+      throw new NotFoundException('Sucursal inexistente o inactiva');
     const movement = await this.prisma.cashMovement.findFirst({
       where: { orderId: id, type: 'INCOME' },
       select: { id: true },
     });
     await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.order.updateMany({
+        where: { id, businessId, status: 'PAID' },
+        data: {
+          status: 'DELIVERED',
+          deliveredAt: new Date(),
+          branchId: branch,
+        },
+      });
+      if (!count)
+        throw new ConflictException('Este pedido ya cambió de estado');
       for (const item of order.items) {
         await this.inventory.consume(tx, {
           businessId,
@@ -253,14 +286,6 @@ export class OrdersService {
           note: `Pedido online #${order.number}`,
         });
       }
-      await tx.order.update({
-        where: { id },
-        data: {
-          status: 'DELIVERED',
-          deliveredAt: new Date(),
-          branchId: branch,
-        },
-      });
     });
     return this.find(businessId, id);
   }
@@ -272,10 +297,15 @@ export class OrdersService {
         'El pedido ya se cobró: devolvé el pago antes de cancelarlo',
       );
     }
-    await this.prisma.order.update({
-      where: { id },
+    const { count } = await this.prisma.order.updateMany({
+      where: {
+        id,
+        businessId,
+        status: { in: ['PLACED', 'PENDING_PAYMENT', 'CANCELED'] },
+      },
       data: { status: 'CANCELED' },
     });
+    if (!count) throw new ConflictException('Este pedido ya cambió de estado');
     return this.find(businessId, id);
   }
 

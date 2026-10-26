@@ -68,7 +68,7 @@ export class UpdatePlanDto extends WithReason {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(40) name?: string;
   @IsOptional() @IsString() @MaxLength(200) description?: string;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) monthlyPriceCents?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(10_000_000_000) yearlyPriceCents?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) yearlyPriceCents?: number;
   @IsOptional() @IsInt() @Min(1) @Max(10_000) maxStaff?: number;
   @IsOptional() @IsInt() @Min(1) @Max(10_000) maxMembers?: number;
   @IsOptional() @IsInt() @Min(1) @Max(10_000) maxBranches?: number;

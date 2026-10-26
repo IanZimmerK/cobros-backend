@@ -19,9 +19,10 @@ import {
   IsUrl,
   ValidateIf,
   ValidateNested,
+  IsObject,
 } from 'class-validator';
 
-const MAX_CENTS = 100_000_000_00;
+const MAX_CENTS = 2_147_483_647;
 const MAX_QTY = 100_000;
 
 export class CreateProductDto {
@@ -69,6 +70,7 @@ export class SaleDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(50)
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => SaleItemDto)
   items!: SaleItemDto[];
