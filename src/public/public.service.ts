@@ -73,7 +73,7 @@ export class PublicService {
       }),
       this.prisma.staff.findMany({
         where: { ...where, ...hasRules },
-        select: { id: true, displayName: true },
+        select: { id: true, displayName: true, nickname: true, photoUrl: true },
         orderBy: { displayName: 'asc' },
       }),
       this.prisma.resource.findMany({

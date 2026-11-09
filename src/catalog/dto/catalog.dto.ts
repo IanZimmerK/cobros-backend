@@ -7,7 +7,9 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
+  ValidateIf,
   Min,
   MinLength,
   Max,
@@ -60,6 +62,18 @@ export class CreateStaffDto {
   @MinLength(2)
   @MaxLength(120)
   displayName!: string;
+
+  /** Apodo o nombre artístico que ven los clientes (opcional). */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(60)
+  nickname?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUrl({ require_tld: false })
+  photoUrl?: string | null;
 
   @IsOptional() @IsUUID() branchId?: string;
   @IsOptional() @IsUUID() userId?: string;

@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
+import { BusinessCategory } from '@prisma/client';
 import { ConnectionsService } from '../payments/connections.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
@@ -19,6 +20,7 @@ const select = {
   logoUrl: true,
   bannerUrl: true,
   brandColor: true,
+  categoryConfirmedAt: true,
   timezone: true,
   onlineBookingEnabled: true,
   minAdvanceMinutes: true,
@@ -43,6 +45,15 @@ export class SettingsService {
   get(businessId: string) {
     return this.prisma.business.findUniqueOrThrow({
       where: { id: businessId },
+      select,
+    });
+  }
+
+  /** Rubro elegido al terminar la prueba; se guarda aunque la cuenta esté en solo lectura. */
+  confirmCategory(businessId: string, category: BusinessCategory) {
+    return this.prisma.business.update({
+      where: { id: businessId },
+      data: { category, categoryConfirmedAt: new Date() },
       select,
     });
   }

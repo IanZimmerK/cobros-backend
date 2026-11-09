@@ -23,6 +23,7 @@ import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PublicModule } from './public/public.module';
 import { ReportsModule } from './reports/reports.module';
+import { TournamentsModule } from './tournaments/tournaments.module';
 import { SettingsModule } from './settings/settings.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 
@@ -52,6 +53,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     ReportsModule,
     AdminModule,
     SettingsModule,
+    TournamentsModule,
   ],
   controllers: [HealthController],
 })

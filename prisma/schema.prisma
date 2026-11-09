@@ -174,6 +174,8 @@ model Business {
   bannerUrl  String?
   /// Color principal de la página de reservas (#rrggbb).
   brandColor String?
+  /// Cuándo el dueño confirmó el rubro al terminar la prueba (null = falta preguntar).
+  categoryConfirmedAt DateTime?
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
@@ -198,6 +200,7 @@ model Business {
   reminderHoursBefore       Int     @default(24)
 
   members           Membership[]
+  tournaments       Tournament[]
   invitations       Invitation[]
   branches          Branch[]
   staff             Staff[]
@@ -273,6 +276,8 @@ model Staff {
   branchId    String?
   userId      String?
   displayName String
+  nickname    String?
+  photoUrl    String?
   active      Boolean  @default(true)
   createdAt   DateTime @default(now())
 
@@ -921,4 +926,93 @@ model OrderItem {
   product Product @relation(fields: [productId], references: [id])
 
   @@index([orderId])
+}
+
+enum TournamentSport {
+  PADEL
+  FUTBOL_5
+  FUTBOL_7
+  FUTBOL_8
+  FUTBOL_11
+  TENIS
+  BASQUET
+  VOLEY
+  OTRO
+}
+
+enum TournamentFormat {
+  LEAGUE
+  KNOCKOUT
+  GROUPS_KNOCKOUT
+}
+
+enum TournamentFeeMode {
+  PER_PLAYER
+  PER_TEAM
+}
+
+enum TournamentStatus {
+  REGISTRATION
+  IN_PROGRESS
+  FINISHED
+}
+
+/// Torneo organizado por un club o complejo de canchas.
+model Tournament {
+  id              String            @id @default(uuid())
+  businessId      String
+  name            String
+  sport           TournamentSport
+  /// Jugadores titulares por equipo (2 en pádel, 5 en fútbol 5…).
+  playersPerTeam  Int
+  /// Suplentes permitidos por equipo.
+  maxSubstitutes  Int               @default(0)
+  format          TournamentFormat  @default(LEAGUE)
+  feeMode         TournamentFeeMode @default(PER_TEAM)
+  feeCents        Int               @default(0)
+  maxTeams        Int?
+  category        String?
+  startsOn        DateTime?
+  endsOn          DateTime?
+  /// Último día para anotarse (inclusive). null = hasta que se llene el cupo.
+  registrationClosesOn DateTime?
+  /// Si se muestra en la página pública y se pueden anotar solos.
+  publicSignup    Boolean           @default(true)
+  rules           String?
+  /// Premios: [{ place, kind: CASH|OTHER, amountCents?, description? }]
+  prizes          Json              @default("[]")
+  status          TournamentStatus  @default(REGISTRATION)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  teams    TournamentTeam[]
+
+  @@index([businessId])
+}
+
+model TournamentTeam {
+  id           String   @id @default(uuid())
+  tournamentId String
+  name         String
+  captainPhone String?
+  paid         Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  tournament Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  players    TournamentPlayer[]
+
+  @@index([tournamentId])
+}
+
+model TournamentPlayer {
+  id         String  @id @default(uuid())
+  teamId     String
+  fullName   String
+  dni        String
+  substitute Boolean @default(false)
+
+  team TournamentTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
 }
