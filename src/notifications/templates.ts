@@ -41,6 +41,8 @@ export function render(
       .filter((l) => l !== null)
       .join('\n');
 
+  const whatsappParams = whatsappTemplateParams(c);
+
   switch (template) {
     case 'booking_confirmed':
       return {
@@ -50,12 +52,7 @@ export function render(
           '',
           `Tu turno de ${c.serviceName}${who} quedó confirmado para el ${c.when}.`,
         ]),
-        whatsappParams: [
-          c.customerFirstName,
-          c.serviceName,
-          c.when,
-          c.businessName,
-        ],
+        whatsappParams,
       };
     case 'booking_rescheduled':
       return {
@@ -65,12 +62,7 @@ export function render(
           '',
           `Tu turno de ${c.serviceName}${who} ahora es el ${c.when}.`,
         ]),
-        whatsappParams: [
-          c.customerFirstName,
-          c.serviceName,
-          c.when,
-          c.businessName,
-        ],
+        whatsappParams,
       };
     case 'booking_canceled':
       return {
@@ -80,12 +72,7 @@ export function render(
           '',
           `Tu turno de ${c.serviceName} del ${c.when} fue cancelado.`,
         ]),
-        whatsappParams: [
-          c.customerFirstName,
-          c.serviceName,
-          c.when,
-          c.businessName,
-        ],
+        whatsappParams,
       };
     case 'booking_reminder':
       return {
@@ -95,14 +82,54 @@ export function render(
           '',
           `Te recordamos tu turno de ${c.serviceName}${who} el ${c.when}.`,
         ]),
-        whatsappParams: [
-          c.customerFirstName,
-          c.serviceName,
-          c.when,
-          c.businessName,
-        ],
+        whatsappParams,
       };
   }
+}
+
+/**
+ * Nombre de la plantilla aprobada en WhatsApp Business para cada aviso. Se puede
+ * cambiar con WHATSAPP_TEMPLATE_CONFIRMED / _RESCHEDULED / _CANCELED / _REMINDER.
+ */
+export const WHATSAPP_TEMPLATES: Record<
+  NotificationTemplate,
+  { env: string; name: string }
+> = {
+  booking_confirmed: {
+    env: 'WHATSAPP_TEMPLATE_CONFIRMED',
+    name: 'turno_confirmado',
+  },
+  booking_rescheduled: {
+    env: 'WHATSAPP_TEMPLATE_RESCHEDULED',
+    name: 'turno_reprogramado',
+  },
+  booking_canceled: {
+    env: 'WHATSAPP_TEMPLATE_CANCELED',
+    name: 'turno_cancelado',
+  },
+  booking_reminder: {
+    env: 'WHATSAPP_TEMPLATE_REMINDER',
+    name: 'turno_recordatorio',
+  },
+};
+
+/** WhatsApp rechaza parámetros vacíos, con saltos de línea o muchos espacios seguidos. */
+const whatsappText = (value: string | null, fallback: string) =>
+  (value ?? '').replace(/\s+/g, ' ').trim() || fallback;
+
+/**
+ * Parámetros de las plantillas de WhatsApp, iguales para los cuatro avisos:
+ * {{1}} nombre · {{2}} servicio · {{3}} negocio · {{4}} cuándo · {{5}} dónde · {{6}} con quién.
+ */
+export function whatsappTemplateParams(c: TemplateContext): string[] {
+  return [
+    whatsappText(c.customerFirstName, 'cliente'),
+    whatsappText(c.serviceName, 'tu turno'),
+    whatsappText(c.businessName, 'el negocio'),
+    whatsappText(c.when, 'a confirmar'),
+    whatsappText(c.businessAddress, 'Consultá la dirección con el negocio'),
+    whatsappText(c.withWhom, 'Nuestro equipo'),
+  ];
 }
 
 /**

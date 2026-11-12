@@ -1,4 +1,9 @@
-import { render, toWhatsAppNumber } from './templates';
+import {
+  render,
+  toWhatsAppNumber,
+  WHATSAPP_TEMPLATES,
+  whatsappTemplateParams,
+} from './templates';
 
 describe('toWhatsAppNumber', () => {
   it.each([
@@ -36,8 +41,39 @@ describe('render', () => {
     expect(r.whatsappParams).toEqual([
       'Juan',
       'Corte',
-      'sábado 24/10 a las 11:00',
       'Barbería Demo',
+      'sábado 24/10 a las 11:00',
+      'Consultá la dirección con el negocio',
+      'Ana',
+    ]);
+  });
+});
+
+describe('plantillas de WhatsApp', () => {
+  it('cada aviso tiene su propia plantilla', () => {
+    const names = Object.values(WHATSAPP_TEMPLATES).map((t) => t.name);
+    expect(new Set(names).size).toBe(4);
+    expect(WHATSAPP_TEMPLATES.booking_confirmed.name).toBe('turno_confirmado');
+  });
+
+  it('nunca manda parámetros vacíos ni con saltos de línea', () => {
+    const params = whatsappTemplateParams({
+      businessName: 'Le  Moustache',
+      businessPhone: null,
+      businessAddress: 'Salta 386\nEsquina Donovan',
+      customerFirstName: 'Nicanor',
+      serviceName: 'Corte',
+      withWhom: null,
+      when: 'jueves 12 de noviembre, 15:00',
+      manageUrl: null,
+    });
+    expect(params).toEqual([
+      'Nicanor',
+      'Corte',
+      'Le Moustache',
+      'jueves 12 de noviembre, 15:00',
+      'Salta 386 Esquina Donovan',
+      'Nuestro equipo',
     ]);
   });
 });

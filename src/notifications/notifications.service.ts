@@ -15,7 +15,12 @@ import {
   WHATSAPP_SENDER,
   type WhatsAppSender,
 } from './senders/senders';
-import { NotificationTemplate, render, toWhatsAppNumber } from './templates';
+import {
+  NotificationTemplate,
+  render,
+  toWhatsAppNumber,
+  WHATSAPP_TEMPLATES,
+} from './templates';
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -39,6 +44,7 @@ const bookingInclude = {
       },
     },
   },
+  branch: { select: { address: true } },
   customer: { select: { firstName: true, email: true, phone: true } },
   service: { select: { name: true } },
   staff: { select: { displayName: true } },
@@ -146,10 +152,7 @@ export class NotificationsService {
               })
             : await this.whatsapp.send({
                 to: n.recipient!,
-                template: this.config.get(
-                  'WHATSAPP_TEMPLATE_REMINDER',
-                  'turno_recordatorio',
-                ),
+                template: this.whatsappTemplate(n.template),
                 params: JSON.parse(n.subject ?? '[]') as string[],
               });
         await this.finish(n.id, 'SENT', {
@@ -174,6 +177,13 @@ export class NotificationsService {
       }
     }
     return sent;
+  }
+
+  /** Plantilla de WhatsApp Business que corresponde al aviso. */
+  private whatsappTemplate(template: string): string {
+    const t = WHATSAPP_TEMPLATES[template as NotificationTemplate];
+    if (!t) throw new Error(`Sin plantilla de WhatsApp para ${template}`);
+    return this.config.get<string>(t.env, t.name);
   }
 
   private finish(
@@ -235,7 +245,7 @@ export class NotificationsService {
     const rendered = render(template, {
       businessName: biz.name,
       businessPhone: biz.phone,
-      businessAddress: biz.address,
+      businessAddress: b.branch?.address ?? biz.address,
       customerFirstName: b.customer.firstName,
       serviceName: b.service.name,
       withWhom: b.staff?.displayName ?? b.resource?.name ?? null,
