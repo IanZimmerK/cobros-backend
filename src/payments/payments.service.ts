@@ -1,4 +1,4 @@
-import { frontendUrl } from '../config/frontend-url';
+import { providerReturnUrl } from '../config/frontend-url';
 import {
   BadGatewayException,
   BadRequestException,
@@ -118,7 +118,6 @@ export class PaymentsService {
         'API_PUBLIC_URL',
         'http://localhost:4000/api',
       );
-      const frontend = frontendUrl(this.config);
       const pref = await this.provider.createPreference(token, {
         paymentId: payment.id,
         title: `${requirement.kind === 'DEPOSIT' ? 'Seña' : 'Pago'} · ${booking.service.name} · ${booking.business.name}`,
@@ -130,7 +129,10 @@ export class PaymentsService {
         },
         expiresAt,
         notificationUrl: `${api}/webhooks/payments/${this.provider.name}?business=${booking.businessId}`,
-        backUrl: `${frontend}/reserva/${booking.manageToken}`,
+        backUrl: providerReturnUrl(
+          this.config,
+          `/reserva/${booking.manageToken}`,
+        ),
       });
       return this.prisma.payment.update({
         where: { id: payment.id },
@@ -194,7 +196,6 @@ export class PaymentsService {
         'API_PUBLIC_URL',
         'http://localhost:4000/api',
       );
-      const frontend = frontendUrl(this.config);
       const pref = await this.provider.createPreference(token, {
         paymentId: payment.id,
         title: `Pedido #${order.number} · ${business.name}`,
@@ -206,7 +207,7 @@ export class PaymentsService {
         },
         expiresAt,
         notificationUrl: `${api}/webhooks/payments/${this.provider.name}?business=${order.businessId}`,
-        backUrl: `${frontend}/pedido/${order.publicToken}`,
+        backUrl: providerReturnUrl(this.config, `/pedido/${order.publicToken}`),
       });
       return this.prisma.payment.update({
         where: { id: payment.id },

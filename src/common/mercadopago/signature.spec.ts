@@ -1,5 +1,5 @@
 import { createHmac } from 'crypto';
-import { verifyMercadoPagoNotification } from './signature';
+import { isLegacyIpn, verifyMercadoPagoNotification } from './signature';
 import { InvalidWebhookSignatureError } from '../../billing/providers/billing-provider';
 
 const secret = 'test-webhook-secret';
@@ -33,5 +33,30 @@ describe('firma Mercado Pago', () => {
     expect(() =>
       verifyMercadoPagoNotification(notification(ts), secret, now),
     ).toThrow(InvalidWebhookSignatureError);
+  });
+});
+
+describe('notificaciones en formato viejo (IPN)', () => {
+  it('reconoce topic + id sin data.id', () => {
+    expect(
+      isLegacyIpn({
+        headers: {},
+        query: { business: 'b1', id: '123', topic: 'merchant_order' },
+        body: { resource: 'https://api.mercadolibre.com/merchant_orders/123' },
+      }),
+    ).toBe(true);
+  });
+
+  it('no confunde un webhook firmado', () => {
+    expect(
+      isLegacyIpn({
+        headers: {},
+        query: { business: 'b1', 'data.id': '123', type: 'payment' },
+        body: { type: 'payment', data: { id: '123' } },
+      }),
+    ).toBe(false);
+    expect(
+      isLegacyIpn({ headers: {}, query: { business: 'b1' }, body: {} }),
+    ).toBe(false);
   });
 });

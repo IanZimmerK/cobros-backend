@@ -71,3 +71,17 @@ export function verifyMercadoPagoNotification(
       : `${type}:${dataId}:${body.action ?? ''}:${ts}`,
   };
 }
+
+/**
+ * Notificación en el formato viejo (IPN): `?topic=…&id=…`, sin `data.id` ni
+ * firma. Mercado Pago las manda a la notification_url además del webhook
+ * firmado. No se procesan; se responden 200 para que no las reintente.
+ */
+export function isLegacyIpn(req: WebhookRequest): boolean {
+  const body = (req.body ?? {}) as { data?: { id?: unknown } };
+  return (
+    asString(req.query.topic) !== '' &&
+    asString(req.query['data.id']) === '' &&
+    body.data?.id === undefined
+  );
+}

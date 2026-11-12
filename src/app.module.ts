@@ -15,6 +15,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { validateEnv } from './config/env.validation';
 import { CustomersModule } from './customers/customers.module';
 import { HealthController } from './health.controller';
+import { ReturnController } from './return.controller';
 import { InventoryModule } from './inventory/inventory.module';
 import { InvitationsModule } from './invitations/invitations.module';
 import { MetricsModule } from './metrics/metrics.module';
@@ -55,6 +56,6 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     SettingsModule,
     TournamentsModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, ReturnController],
 })
 export class AppModule {}

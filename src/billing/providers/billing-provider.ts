@@ -75,6 +75,13 @@ export interface BillingProvider {
   parseWebhook(req: WebhookRequest): ParsedWebhook | null;
 }
 
+/** El proveedor no aceptó al pagador (email que no corresponde a una cuenta válida). */
+export class PayerRejectedError extends Error {
+  constructor() {
+    super('El proveedor rechazó al pagador');
+  }
+}
+
 export class InvalidWebhookSignatureError extends Error {
   constructor() {
     super('Firma de webhook inválida');

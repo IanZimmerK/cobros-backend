@@ -1,6 +1,9 @@
 import { createHmac } from 'crypto';
 import { InvalidWebhookSignatureError } from './billing-provider';
-import { MercadoPagoBillingProvider } from './mercadopago.provider';
+import {
+  isPayerRejection,
+  MercadoPagoBillingProvider,
+} from './mercadopago.provider';
 
 const SECRET = 'secreto-de-prueba';
 const provider = new MercadoPagoBillingProvider('token', SECRET);
@@ -61,5 +64,23 @@ describe('MercadoPagoBillingProvider.parseWebhook', () => {
     req.body.type = 'payment';
     req.query.type = 'payment';
     expect(provider.parseWebhook(req)).toBeNull();
+  });
+});
+
+describe('rechazo del pagador', () => {
+  it.each([
+    '{"message":"User bad request","status":400}',
+    '{"message":"Both payer and collector must be real or test users","status":400}',
+    '{"message":"Payer and collector cannot be the same user","status":400}',
+  ])('reconoce %s', (body) => {
+    expect(isPayerRejection(body)).toBe(true);
+  });
+
+  it('no confunde otros errores de validación', () => {
+    expect(
+      isPayerRejection(
+        '{"message":"Invalid value for back_url, must be a valid URL","status":400}',
+      ),
+    ).toBe(false);
   });
 });

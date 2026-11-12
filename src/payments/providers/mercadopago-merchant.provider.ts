@@ -1,6 +1,9 @@
 import { Logger } from '@nestjs/common';
 import type { WebhookRequest } from '../../billing/providers/billing-provider';
-import { verifyMercadoPagoNotification } from '../../common/mercadopago/signature';
+import {
+  isLegacyIpn,
+  verifyMercadoPagoNotification,
+} from '../../common/mercadopago/signature';
 import {
   MerchantAuthError,
   MerchantPaymentNotFoundError,
@@ -146,6 +149,7 @@ export class MercadoPagoMerchantProvider implements MerchantProvider {
   }
 
   parseWebhook(req: WebhookRequest): MerchantWebhook | null {
+    if (isLegacyIpn(req)) return null;
     const n = verifyMercadoPagoNotification(req, this.webhookSecret);
     return n.type === 'payment'
       ? { eventKey: n.eventKey, paymentId: n.dataId }

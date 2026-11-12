@@ -1,4 +1,4 @@
-import { frontendUrl } from '../config/frontend-url';
+import { providerReturnUrl } from '../config/frontend-url';
 import {
   BadRequestException,
   ConflictException,
@@ -25,6 +25,7 @@ import { addCycle, periodStartFor } from './periods';
 import {
   BILLING_PROVIDER,
   type BillingProvider,
+  PayerRejectedError,
   ProviderPaymentStatus,
   WebhookRequest,
 } from './providers/billing-provider';
@@ -136,17 +137,33 @@ export class BillingService {
         createdById: actor.sub,
       },
     });
-    const frontend = frontendUrl(this.config);
-    const created = await this.provider.createCheckout({
-      checkoutId: checkout.id,
-      reason: `TURNIX ${plan.name} · ${business.name}`,
-      payerEmail: actor.email,
-      amountCents,
-      currency: business.currency,
-      cycle,
-      startsAt,
-      backUrl: `${frontend}/panel/${businessId}/plan?checkout=${checkout.id}`,
-    });
+    const created = await this.provider
+      .createCheckout({
+        checkoutId: checkout.id,
+        reason: `TURNIX ${plan.name} · ${business.name}`,
+        payerEmail: dto.payerEmail ?? actor.email,
+        amountCents,
+        currency: business.currency,
+        cycle,
+        startsAt,
+        backUrl: providerReturnUrl(
+          this.config,
+          `/panel/${businessId}/plan?checkout=${checkout.id}`,
+        ),
+      })
+      .catch(async (e: unknown) => {
+        // El checkout no llegó a existir en el proveedor: no dejarlo pendiente.
+        await this.prisma.subscriptionCheckout.update({
+          where: { id: checkout.id },
+          data: { status: 'EXPIRED' },
+        });
+        if (e instanceof PayerRejectedError) {
+          throw new BadRequestException(
+            'Mercado Pago no reconoce ese email. Ingresá el email de la cuenta de Mercado Pago con la que vas a pagar.',
+          );
+        }
+        throw e;
+      });
     await this.prisma.subscriptionCheckout.update({
       where: { id: checkout.id },
       data: {

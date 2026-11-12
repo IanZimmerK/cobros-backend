@@ -3,6 +3,7 @@ import { verifyMercadoPagoNotification } from '../../common/mercadopago/signatur
 import {
   BillingProvider,
   CheckoutRequest,
+  PayerRejectedError,
   ParsedWebhook,
   ProviderPayment,
   ProviderPaymentStatus,
@@ -150,10 +151,20 @@ export class MercadoPagoBillingProvider implements BillingProvider {
       this.logger.error(
         `Mercado Pago ${method} ${path} → ${res.status}: ${text.slice(0, 300)}`,
       );
+      if (res.status === 400 && isPayerRejection(text))
+        throw new PayerRejectedError();
       throw new Error(`Mercado Pago respondió ${res.status}`);
     }
     return (await res.json()) as T;
   }
+}
+
+/**
+ * Mensajes con los que Mercado Pago rechaza un preapproval por el pagador:
+ * email sin cuenta, cuenta de otro tipo (real/prueba) o la del propio cobrador.
+ */
+export function isPayerRejection(body: string): boolean {
+  return /user bad request|payer and collector|payer_email/i.test(body);
 }
 
 function mapPaymentStatus(status: string | undefined): ProviderPaymentStatus {
