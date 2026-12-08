@@ -43,7 +43,7 @@ export class EnterpriseService {
   }
 
   /**
-   * Crea la empresa con su propio plan (oculto, solo para ella), sucursales y
+   * Crea la empresa con su propio plan (oculto, solo para ella) y
    * suscripción. Si el dueño ya tiene cuenta queda como propietario; si no, se
    * genera una invitación de propietario para que active su acceso.
    */
@@ -51,12 +51,6 @@ export class EnterpriseService {
     const plan = dto.plan;
     if (plan.monthlyPriceCents > 0 && plan.yearlyPriceCents <= 0) {
       throw new BadRequestException('Falta el precio anual');
-    }
-    const branches = (dto.branches ?? []).map((b) => b.trim()).filter(Boolean);
-    if (branches.length > plan.maxBranches) {
-      throw new BadRequestException(
-        'Hay más sucursales que las que permite el plan',
-      );
     }
     if (dto.leadId) await this.findLead(dto.leadId);
 
@@ -83,11 +77,6 @@ export class EnterpriseService {
           slug,
           category: dto.category,
           ...(dto.timezone && { timezone: dto.timezone }),
-          branches: {
-            create: (branches.length ? branches : ['Sucursal principal']).map(
-              (name) => ({ name }),
-            ),
-          },
           ...(owner && {
             members: { create: { userId: owner.id, role: MemberRole.OWNER } },
           }),

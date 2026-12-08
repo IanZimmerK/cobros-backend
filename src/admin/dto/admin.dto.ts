@@ -51,16 +51,12 @@ export class GrantAdminDto {
   @IsEmail() email!: string;
 }
 
+/** Funciones que un plan puede incluir. */
 export const PLAN_FEATURES = [
-  'bookings',
-  'public_portal',
-  'online_payments',
+  'online_payments', // conectar el Mercado Pago del negocio
   'reminders',
-  'cash',
-  'inventory',
-  'reports',
-  'api',
   'whatsapp',
+  'api',
 ] as const;
 
 /** Edición de un plan: precios, cupos, funciones y lo que muestra /precios. */
@@ -69,10 +65,7 @@ export class UpdatePlanDto extends WithReason {
   @IsOptional() @IsString() @MaxLength(200) description?: string;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) monthlyPriceCents?: number;
   @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) yearlyPriceCents?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(10_000) maxStaff?: number;
   @IsOptional() @IsInt() @Min(1) @Max(10_000) maxMembers?: number;
-  @IsOptional() @IsInt() @Min(1) @Max(10_000) maxBranches?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(10_000) maxResources?: number;
   @IsOptional() @IsInt() @Min(0) @Max(90) trialDays?: number;
   @IsOptional()
   @IsArray()

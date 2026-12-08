@@ -3,9 +3,6 @@ import { exceededLimits, PlanLimitsService } from './plan-limits.service';
 
 const plan = {
   name: 'Starter',
-  maxBranches: 1,
-  maxStaff: 2,
-  maxResources: 3,
   maxMembers: 2,
 };
 
@@ -14,24 +11,22 @@ describe('PlanLimitsService', () => {
     businessSubscription: {
       findUniqueOrThrow: jest.fn().mockResolvedValue({ plan }),
     },
-    branch: { count: jest.fn().mockResolvedValue(1) },
-    staff: { count: jest.fn().mockResolvedValue(1) },
-    resource: { count: jest.fn().mockResolvedValue(0) },
     membership: { count: jest.fn().mockResolvedValue(1) },
     invitation: { count: jest.fn().mockResolvedValue(0) },
   };
   const service = new PlanLimitsService(prisma as never);
 
-  it('bloquea cuando se alcanza el cupo del plan', async () => {
-    await expect(service.assertCanCreate('b1', 'branch')).rejects.toThrow(
-      ForbiddenException,
-    );
-  });
-
   it('permite crear debajo del cupo', async () => {
     await expect(
-      service.assertCanCreate('b1', 'staff'),
+      service.assertCanCreate('b1', 'member'),
     ).resolves.toBeUndefined();
+  });
+
+  it('bloquea cuando se alcanza el cupo del plan', async () => {
+    prisma.membership.count.mockResolvedValueOnce(2);
+    await expect(service.assertCanCreate('b1', 'member')).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 
   it('las invitaciones pendientes consumen cupo de usuarios', async () => {
@@ -44,10 +39,7 @@ describe('PlanLimitsService', () => {
 
 describe('exceededLimits', () => {
   it('lista lo que no entra en el plan destino', () => {
-    expect(
-      exceededLimits({ branch: 2, staff: 2, resource: 0, member: 3 }, plan),
-    ).toEqual([
-      { entity: 'branch', label: 'sucursales', used: 2, limit: 1 },
+    expect(exceededLimits({ member: 3 }, plan)).toEqual([
       { entity: 'member', label: 'usuarios del equipo', used: 3, limit: 2 },
     ]);
   });

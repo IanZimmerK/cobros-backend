@@ -2,27 +2,19 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { SubscriptionPlan } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
-export type LimitedEntity = 'branch' | 'staff' | 'resource' | 'member';
+/** Cupos que limita el plan. Hoy solo usuarios del panel; se pueden sumar otros (p. ej. clientes). */
+export type LimitedEntity = 'member';
 
 export type Usage = Record<LimitedEntity, number>;
 
 const LABELS: Record<LimitedEntity, string> = {
-  branch: 'sucursales',
-  staff: 'profesionales',
-  resource: 'recursos',
   member: 'usuarios del equipo',
 };
 
-type Limits = Pick<
-  SubscriptionPlan,
-  'maxBranches' | 'maxStaff' | 'maxResources' | 'maxMembers'
->;
+type Limits = Pick<SubscriptionPlan, 'maxMembers'>;
 
 export const limitOf = (plan: Limits, entity: LimitedEntity) =>
   ({
-    branch: plan.maxBranches,
-    staff: plan.maxStaff,
-    resource: plan.maxResources,
     member: plan.maxMembers,
   })[entity];
 
@@ -44,17 +36,13 @@ export class PlanLimitsService {
 
   /** Uso actual de cada cupo. Los usuarios cuentan las invitaciones pendientes vigentes. */
   async usage(businessId: string): Promise<Usage> {
-    const where = { businessId, active: true };
-    const [branch, staff, resource, members, invitations] = await Promise.all([
-      this.prisma.branch.count({ where }),
-      this.prisma.staff.count({ where }),
-      this.prisma.resource.count({ where }),
+    const [members, invitations] = await Promise.all([
       this.prisma.membership.count({ where: { businessId } }),
       this.prisma.invitation.count({
         where: { businessId, acceptedAt: null, expiresAt: { gt: new Date() } },
       }),
     ]);
-    return { branch, staff, resource, member: members + invitations };
+    return { member: members + invitations };
   }
 
   /** Lanza si el plan no tiene cupo para otra entidad de este tipo. */

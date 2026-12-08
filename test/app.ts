@@ -26,7 +26,7 @@ export async function startApp() {
 let seq = 0;
 const run = Date.now().toString(36);
 
-/** Registra un negocio con un profesional, un servicio y horario de 0 a 24 todos los días. */
+/** Registra un negocio con su dueño y devuelve el token y la ruta base del panel. */
 export async function createBusiness(
   http: () => request.Agent | ReturnType<typeof request>,
   plan: 'starter' | 'pro' | 'business' = 'business',
@@ -52,30 +52,6 @@ export async function createBusiness(
   };
   const auth = { Authorization: `Bearer ${token}` };
   const base = `/api/businesses/${business.id}`;
-  const h = () => http() as ReturnType<typeof request>;
-  const staff = (
-    await h().post(`${base}/staff`).set(auth).send({ displayName: 'Ana' })
-  ).body as { id: string };
-  const service = (
-    await h().post(`${base}/services`).set(auth).send({
-      name: 'Corte',
-      durationMinutes: 60,
-      priceCents: 1000000,
-      depositCents: 300000,
-    })
-  ).body as { id: string };
-  await h()
-    .put(`${base}/availability-rules`)
-    .set(auth)
-    .send({
-      staffId: staff.id,
-      rules: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
-        weekday,
-        startMinute: 0,
-        endMinute: 1440,
-      })),
-    });
-  await h().patch(`${base}/settings`).set(auth).send({ minAdvanceMinutes: 0 });
   return {
     id: business.id,
     slug: business.slug,
@@ -83,8 +59,6 @@ export async function createBusiness(
     token,
     auth,
     base,
-    staffId: staff.id,
-    serviceId: service.id,
   };
 }
 

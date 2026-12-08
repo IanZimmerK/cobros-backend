@@ -1,4 +1,4 @@
-// TURNIX — modelo de datos (Sprint 1)
+// Modelo de datos de la app de cobranza (base copiada de TURNIX)
 // Toda entidad de negocio lleva businessId (tenant) y se valida en cada acceso.
 
 generator client {
@@ -64,48 +64,10 @@ enum WebhookStatus {
   IGNORED
 }
 
-enum OnlinePaymentMode {
-  OFF // la reserva online no pide pago
-  DEPOSIT // se cobra la seña configurada en cada servicio
-  FULL // se cobra el precio completo
-}
-
 enum ConnectionStatus {
   CONNECTED
   DISCONNECTED
   ERROR // el token dejó de funcionar: hay que reconectar
-}
-
-enum PaymentStatus {
-  PENDING // esperando que el cliente pague
-  APPROVED
-  REJECTED
-  CANCELED
-  EXPIRED // venció el tiempo de espera y se liberó el turno
-  REFUNDED
-}
-
-enum PaymentKind {
-  DEPOSIT
-  FULL
-}
-
-enum CashSessionStatus {
-  OPEN
-  CLOSED
-}
-
-enum CashMovementType {
-  INCOME
-  EXPENSE
-}
-
-enum PaymentMethod {
-  CASH // efectivo: es lo único que entra en el arqueo de la caja
-  CARD
-  TRANSFER
-  MERCADOPAGO
-  OTHER
 }
 
 enum NotificationChannel {
@@ -121,33 +83,6 @@ enum NotificationStatus {
   SKIPPED // sin destinatario o canal desactivado
 }
 
-enum InventoryMovementType {
-  PURCHASE // ingreso de mercadería
-  SALE // venta
-  ADJUSTMENT // ajuste por conteo, rotura o vencimiento
-  USE // consumo interno (insumos usados en servicios)
-}
-
-enum ResourceType {
-  COURT
-  ROOM
-  EQUIPMENT
-  OTHER
-}
-
-enum BookingSource {
-  PANEL
-  PORTAL
-}
-
-enum BookingStatus {
-  PENDING
-  CONFIRMED
-  CANCELED
-  COMPLETED
-  NO_SHOW
-}
-
 model User {
   id           String       @id @default(uuid())
   email        String       @unique
@@ -160,64 +95,40 @@ model User {
   updatedAt    DateTime     @updatedAt
 
   memberships Membership[]
-  staff       Staff[]
 }
 
 model Business {
-  id         String           @id @default(uuid())
-  name       String
-  slug       String           @unique
-  category   BusinessCategory @default(OTHER)
-  timezone   String           @default("America/Argentina/Buenos_Aires")
-  currency   String           @default("ARS")
-  logoUrl    String?
-  bannerUrl  String?
+  id                  String           @id @default(uuid())
+  name                String
+  slug                String           @unique
+  category            BusinessCategory @default(OTHER)
+  timezone            String           @default("America/Argentina/Buenos_Aires")
+  currency            String           @default("ARS")
+  logoUrl             String?
+  bannerUrl           String?
   /// Color principal de la página de reservas (#rrggbb).
-  brandColor String?
+  brandColor          String?
   /// Cuándo el dueño confirmó el rubro al terminar la prueba (null = falta preguntar).
   categoryConfirmedAt DateTime?
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
-  // Datos públicos y reglas del portal de reservas (Sprint 5)
-  description               String?
-  phone                     String?
-  address                   String?
-  onlineBookingEnabled      Boolean @default(true)
-  minAdvanceMinutes         Int     @default(60)
-  maxAdvanceDays            Int     @default(60)
-  cancellationWindowMinutes Int     @default(1440)
-  slotStepMinutes           Int?
+  // Datos de contacto del negocio
+  description String?
+  phone       String?
+  address     String?
 
-  // Cobro online de reservas con la cuenta de Mercado Pago del propio negocio (Sprint 8)
-  onlinePaymentMode  OnlinePaymentMode @default(OFF)
-  // Minutos que el turno queda reservado esperando el pago antes de liberarse.
-  paymentHoldMinutes Int               @default(15)
-
-  // Notificaciones (Sprint 9)
+  // Notificaciones
   emailNotificationsEnabled Boolean @default(true)
   remindersEnabled          Boolean @default(true)
-  reminderHoursBefore       Int     @default(24)
 
   members           Membership[]
-  tournaments       Tournament[]
   invitations       Invitation[]
-  branches          Branch[]
-  staff             Staff[]
-  services          Service[]
-  resources         Resource[]
   customers         Customer[]
-  bookings          Booking[]
   subscription      BusinessSubscription?
   auditLogs         AuditLog[]
   paymentConnection MerchantPaymentConnection?
-  payments          Payment[]
-  cashSessions      CashSession[]
-  cashMovements     CashMovement[]
-  accountEntries    CustomerAccountEntry[]
   notifications     Notification[]
-  products          Product[]
-  inventoryMoves    InventoryMovement[]
 }
 
 model Membership {
@@ -250,117 +161,6 @@ model Invitation {
   @@index([businessId])
 }
 
-model Branch {
-  id         String   @id @default(uuid())
-  businessId String
-  name       String
-  address    String?
-  phone      String?
-  active     Boolean  @default(true)
-  createdAt  DateTime @default(now())
-
-  business  Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  staff     Staff[]
-  resources Resource[]
-  bookings  Booking[]
-  rules     AvailabilityRule[]
-  stock     ProductStock[]
-  inventory InventoryMovement[]
-
-  @@index([businessId])
-}
-
-model Staff {
-  id          String   @id @default(uuid())
-  businessId  String
-  branchId    String?
-  userId      String?
-  displayName String
-  nickname    String?
-  photoUrl    String?
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now())
-
-  business Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch   Branch?            @relation(fields: [branchId], references: [id])
-  user     User?              @relation(fields: [userId], references: [id])
-  services Service[]
-  bookings Booking[]
-  rules    AvailabilityRule[]
-  blocks   TimeBlock[]
-
-  @@index([businessId])
-}
-
-model Service {
-  id              String   @id @default(uuid())
-  businessId      String
-  name            String
-  description     String?
-  durationMinutes Int
-  priceCents      Int
-  depositCents    Int      @default(0)
-  active          Boolean  @default(true)
-  createdAt       DateTime @default(now())
-
-  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  staff    Staff[]
-  bookings Booking[]
-
-  @@index([businessId])
-}
-
-model Resource {
-  id         String       @id @default(uuid())
-  businessId String
-  branchId   String?
-  name       String
-  type       ResourceType @default(OTHER)
-  active     Boolean      @default(true)
-  createdAt  DateTime     @default(now())
-
-  business Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch   Branch?            @relation(fields: [branchId], references: [id])
-  bookings Booking[]
-  rules    AvailabilityRule[]
-  blocks   TimeBlock[]
-
-  @@index([businessId])
-}
-
-// Franja semanal recurrente (0 = domingo). Minutos desde las 00:00 en la zona del negocio.
-model AvailabilityRule {
-  id          String  @id @default(uuid())
-  businessId  String
-  branchId    String?
-  staffId     String?
-  resourceId  String?
-  weekday     Int
-  startMinute Int
-  endMinute   Int
-
-  branch   Branch?   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  staff    Staff?    @relation(fields: [staffId], references: [id], onDelete: Cascade)
-  resource Resource? @relation(fields: [resourceId], references: [id], onDelete: Cascade)
-
-  @@index([businessId])
-}
-
-model TimeBlock {
-  id         String   @id @default(uuid())
-  businessId String
-  staffId    String?
-  resourceId String?
-  startsAt   DateTime
-  endsAt     DateTime
-  reason     String?
-
-  staff    Staff?    @relation(fields: [staffId], references: [id], onDelete: Cascade)
-  resource Resource? @relation(fields: [resourceId], references: [id], onDelete: Cascade)
-
-  @@index([businessId, startsAt])
-}
-
 model Customer {
   id         String   @id @default(uuid())
   businessId String
@@ -371,50 +171,10 @@ model Customer {
   notes      String?
   createdAt  DateTime @default(now())
 
-  business       Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  bookings       Booking[]
-  accountEntries CustomerAccountEntry[]
-  cashMovements  CashMovement[]
-  orders         Order[]
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
   @@unique([businessId, email])
   @@index([businessId])
-}
-
-// La prevención de doble reserva (Sprint 4) se garantiza con exclusion
-// constraints de Postgres (migración 20261023000000_booking_no_overlap).
-model Booking {
-  id           String        @id @default(uuid())
-  businessId   String
-  branchId     String?
-  serviceId    String
-  staffId      String?
-  resourceId   String?
-  customerId   String
-  startsAt     DateTime
-  endsAt       DateTime
-  status       BookingStatus @default(PENDING)
-  source       BookingSource @default(PANEL)
-  // Enlace privado con el que el cliente consulta, cancela o reprograma su turno.
-  manageToken  String?       @unique
-  notes        String?
-  // Momento en que se cobró la cuenta del turno (servicio + agregados).
-  checkedOutAt DateTime?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-
-  business      Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  branch        Branch?        @relation(fields: [branchId], references: [id])
-  service       Service        @relation(fields: [serviceId], references: [id])
-  staff         Staff?         @relation(fields: [staffId], references: [id])
-  resource      Resource?      @relation(fields: [resourceId], references: [id])
-  customer      Customer       @relation(fields: [customerId], references: [id])
-  payments      Payment[]
-  cashMovements CashMovement[]
-  notifications Notification[]
-  items         BookingItem[]
-
-  @@index([businessId, startsAt])
 }
 
 // Cuenta de Mercado Pago del negocio, vinculada por OAuth. Los tokens se guardan
@@ -449,50 +209,6 @@ model OAuthState {
   createdAt  DateTime @default(now())
 }
 
-// Cobro de una reserva (seña o total) en la cuenta del negocio (flujo B).
-model Payment {
-  id                   String        @id @default(uuid())
-  businessId           String
-  // Un cobro online es de una reserva o de un pedido del catálogo.
-  bookingId            String?
-  orderId              String?
-  customerId           String
-  provider             String
-  kind                 PaymentKind
-  amountCents          Int
-  currency             String
-  status               PaymentStatus @default(PENDING)
-  statusDetail         String?
-  providerPreferenceId String?
-  // Un pago del proveedor se concilia con un único Payment.
-  providerPaymentId    String?       @unique
-  checkoutUrl          String?
-  expiresAt            DateTime
-  paidAt               DateTime?
-  createdAt            DateTime      @default(now())
-  updatedAt            DateTime      @updatedAt
-
-  business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  booking  Booking?        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  order    Order?          @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  refunds  PaymentRefund[]
-
-  @@index([businessId, createdAt])
-  @@index([status, expiresAt])
-}
-
-model PaymentRefund {
-  id               String   @id @default(uuid())
-  paymentId        String
-  amountCents      Int
-  providerRefundId String?  @unique
-  reason           String?
-  createdById      String?
-  createdAt        DateTime @default(now())
-
-  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
-}
-
 model SubscriptionPlan {
   id                      String   @id @default(uuid())
   code                    String   @unique // starter | pro | business | enterprise
@@ -502,11 +218,8 @@ model SubscriptionPlan {
   tier                    Int      @default(0)
   monthlyPriceCents       Int
   yearlyPriceCents        Int
-  maxStaff                Int
   // Usuarios del panel (dueño incluido) que la empresa puede tener.
   maxMembers              Int      @default(3)
-  maxBranches             Int
-  maxResources            Int
   features                String[]
   trialDays               Int      @default(14)
   active                  Boolean  @default(true)
@@ -654,76 +367,6 @@ model AuditLog {
   @@index([businessId, createdAt])
 }
 
-// Turno de caja (apertura → arqueo al cierre). Solo una abierta por negocio
-// (índice único parcial en la migración).
-model CashSession {
-  id              String            @id @default(uuid())
-  businessId      String
-  status          CashSessionStatus @default(OPEN)
-  openingCents    Int
-  openedById      String
-  openedAt        DateTime          @default(now())
-  // Arqueo: lo esperado según los movimientos en efectivo vs. lo contado.
-  expectedCents   Int?
-  countedCents    Int?
-  differenceCents Int?
-  closedById      String?
-  closedAt        DateTime?
-  notes           String?
-
-  business  Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  movements CashMovement[]
-
-  @@index([businessId, openedAt])
-}
-
-// Ingreso o egreso de dinero. Los cobros online (Mercado Pago) se registran
-// solos y no entran en el efectivo de la caja.
-model CashMovement {
-  id          String           @id @default(uuid())
-  businessId  String
-  sessionId   String?
-  type        CashMovementType
-  method      PaymentMethod
-  amountCents Int
-  concept     String
-  bookingId   String?
-  customerId  String?
-  // Cobro online que originó el movimiento (uno por tipo: el cobro y su devolución).
-  paymentId   String?
-  orderId     String?
-  createdById String?
-  createdAt   DateTime         @default(now())
-
-  business Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  session  CashSession? @relation(fields: [sessionId], references: [id])
-  booking  Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
-  customer Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
-
-  @@unique([paymentId, type])
-  @@index([orderId])
-  @@index([businessId, createdAt])
-}
-
-// Cuenta corriente del cliente. amountCents con signo: positivo = deuda
-// (cargo), negativo = pago o saldo a favor. El saldo es la suma.
-model CustomerAccountEntry {
-  id             String   @id @default(uuid())
-  businessId     String
-  customerId     String
-  amountCents    Int
-  description    String
-  bookingId      String?
-  cashMovementId String?  @unique
-  createdById    String?
-  createdAt      DateTime @default(now())
-
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-
-  @@index([businessId, customerId, createdAt])
-}
-
 // Historial y cola de envíos (email y WhatsApp). dedupeKey evita mandar dos
 // veces lo mismo (p. ej. el recordatorio de un turno).
 model Notification {
@@ -734,7 +377,6 @@ model Notification {
   recipient         String?
   subject           String?
   body              String
-  bookingId         String?
   customerId        String?
   dedupeKey         String              @unique
   status            NotificationStatus  @default(QUEUED)
@@ -746,72 +388,9 @@ model Notification {
   createdAt         DateTime            @default(now())
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  booking  Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
 
   @@index([status, scheduledFor])
   @@index([businessId, createdAt])
-}
-
-// Producto a la venta o insumo, con stock por sucursal.
-model Product {
-  id              String   @id @default(uuid())
-  businessId      String
-  name            String
-  sku             String?
-  priceCents      Int
-  costCents       Int?
-  // Alerta cuando el stock de una sucursal queda en este valor o menos.
-  minStock        Int      @default(0)
-  // Catálogo online: foto, descripción y si se ofrece en la página del negocio.
-  description     String?
-  imageUrl        String?
-  onlineAvailable Boolean  @default(false)
-  active          Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  business     Business            @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  stock        ProductStock[]
-  movements    InventoryMovement[]
-  bookingItems BookingItem[]
-  orderItems   OrderItem[]
-
-  @@unique([businessId, sku])
-  @@index([businessId])
-}
-
-model ProductStock {
-  productId String
-  branchId  String
-  quantity  Int    @default(0)
-
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
-
-  @@id([productId, branchId])
-}
-
-// Cada cambio de stock queda registrado. quantity con signo: + entra, − sale.
-model InventoryMovement {
-  id             String                @id @default(uuid())
-  businessId     String
-  productId      String
-  branchId       String
-  type           InventoryMovementType
-  quantity       Int
-  unitPriceCents Int?
-  note           String?
-  cashMovementId String?
-  customerId     String?
-  createdById    String?
-  createdAt      DateTime              @default(now())
-
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
-  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
-
-  @@index([businessId, createdAt])
-  @@index([productId, createdAt])
 }
 
 enum LeadStatus {
@@ -849,170 +428,4 @@ model MediaAsset {
   createdAt  DateTime @default(now())
 
   @@index([businessId])
-}
-
-enum BookingItemKind {
-  PRODUCT
-  SERVICE
-}
-
-/// Algo que se suma a la cuenta de un turno mientras se atiende al cliente.
-model BookingItem {
-  id             String          @id @default(uuid())
-  businessId     String
-  bookingId      String
-  kind           BookingItemKind
-  productId      String?
-  serviceId      String?
-  name           String
-  quantity       Int
-  unitPriceCents Int
-  createdById    String?
-  createdAt      DateTime        @default(now())
-
-  booking Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  product Product? @relation(fields: [productId], references: [id])
-
-  @@index([bookingId])
-}
-
-enum OrderStatus {
-  PENDING_PAYMENT // esperando el pago online
-  PLACED // a pagar en el local
-  PAID
-  DELIVERED
-  CANCELED
-}
-
-enum OrderPaymentMode {
-  IN_STORE
-  ONLINE
-}
-
-/// Pedido del catálogo online: se retira en el local; se paga ahí o por Mercado Pago.
-model Order {
-  id          String           @id @default(uuid())
-  businessId  String
-  branchId    String?
-  customerId  String
-  number      Int
-  status      OrderStatus
-  paymentMode OrderPaymentMode
-  totalCents  Int
-  notes       String?
-  // Enlace privado para que el cliente vea el estado de su pedido.
-  publicToken String           @unique
-  deliveredAt DateTime?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-
-  customer Customer    @relation(fields: [customerId], references: [id])
-  items    OrderItem[]
-  payments Payment[]
-
-  @@unique([businessId, number])
-  @@index([businessId, createdAt])
-}
-
-model OrderItem {
-  id             String @id @default(uuid())
-  orderId        String
-  productId      String
-  name           String
-  quantity       Int
-  unitPriceCents Int
-
-  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id])
-
-  @@index([orderId])
-}
-
-enum TournamentSport {
-  PADEL
-  FUTBOL_5
-  FUTBOL_7
-  FUTBOL_8
-  FUTBOL_11
-  TENIS
-  BASQUET
-  VOLEY
-  OTRO
-}
-
-enum TournamentFormat {
-  LEAGUE
-  KNOCKOUT
-  GROUPS_KNOCKOUT
-}
-
-enum TournamentFeeMode {
-  PER_PLAYER
-  PER_TEAM
-}
-
-enum TournamentStatus {
-  REGISTRATION
-  IN_PROGRESS
-  FINISHED
-}
-
-/// Torneo organizado por un club o complejo de canchas.
-model Tournament {
-  id              String            @id @default(uuid())
-  businessId      String
-  name            String
-  sport           TournamentSport
-  /// Jugadores titulares por equipo (2 en pádel, 5 en fútbol 5…).
-  playersPerTeam  Int
-  /// Suplentes permitidos por equipo.
-  maxSubstitutes  Int               @default(0)
-  format          TournamentFormat  @default(LEAGUE)
-  feeMode         TournamentFeeMode @default(PER_TEAM)
-  feeCents        Int               @default(0)
-  maxTeams        Int?
-  category        String?
-  startsOn        DateTime?
-  endsOn          DateTime?
-  /// Último día para anotarse (inclusive). null = hasta que se llene el cupo.
-  registrationClosesOn DateTime?
-  /// Si se muestra en la página pública y se pueden anotar solos.
-  publicSignup    Boolean           @default(true)
-  rules           String?
-  /// Premios: [{ place, kind: CASH|OTHER, amountCents?, description? }]
-  prizes          Json              @default("[]")
-  status          TournamentStatus  @default(REGISTRATION)
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-
-  business Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  teams    TournamentTeam[]
-
-  @@index([businessId])
-}
-
-model TournamentTeam {
-  id           String   @id @default(uuid())
-  tournamentId String
-  name         String
-  captainPhone String?
-  paid         Boolean  @default(false)
-  createdAt    DateTime @default(now())
-
-  tournament Tournament         @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  players    TournamentPlayer[]
-
-  @@index([tournamentId])
-}
-
-model TournamentPlayer {
-  id         String  @id @default(uuid())
-  teamId     String
-  fullName   String
-  dni        String
-  substitute Boolean @default(false)
-
-  team TournamentTeam @relation(fields: [teamId], references: [id], onDelete: Cascade)
-
-  @@index([teamId])
 }
