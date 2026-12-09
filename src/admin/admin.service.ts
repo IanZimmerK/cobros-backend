@@ -151,7 +151,7 @@ export class AdminService {
             select: { user: { select: { email: true } } },
             take: 1,
           },
-          _count: { select: { members: true, bookings: true } },
+          _count: { select: { members: true, customers: true } },
         },
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * PAGE_SIZE,
@@ -166,7 +166,7 @@ export class AdminService {
         ...b,
         ownerEmail: members[0]?.user.email ?? null,
         members: _count.members,
-        bookings: _count.bookings,
+        customers: _count.customers,
       })),
     };
   }
@@ -182,8 +182,6 @@ export class AdminService {
         category: true,
         phone: true,
         createdAt: true,
-        onlineBookingEnabled: true,
-        onlinePaymentMode: true,
         members: {
           select: {
             role: true,
@@ -193,21 +191,14 @@ export class AdminService {
         _count: {
           select: {
             customers: true,
-            staff: true,
-            bookings: true,
-            branches: true,
           },
         },
       },
     });
     if (!business) throw new NotFoundException('Negocio inexistente');
-    const since = new Date(Date.now() - 30 * DAY);
-    const [subscription, payments, bookings30d, audit] = await Promise.all([
+    const [subscription, payments, audit] = await Promise.all([
       this.subscriptions.summary(id),
       this.connections.status(id),
-      this.prisma.booking.count({
-        where: { businessId: id, createdAt: { gte: since } },
-      }),
       this.prisma.auditLog.findMany({
         where: { businessId: id },
         orderBy: { createdAt: 'desc' },
@@ -218,7 +209,6 @@ export class AdminService {
       ...business,
       subscription,
       paymentConnection: payments,
-      bookingsLast30Days: bookings30d,
       audit,
     };
   }

@@ -95,45 +95,17 @@ export class ConnectionsService {
     };
   }
 
-  /** Desvincula y borra los tokens. Los turnos que esperaban un pago se liberan. */
+  /** Desvincula y borra los tokens. */
   async disconnect(businessId: string) {
-    await this.prisma.$transaction(async (tx) => {
-      const pending = await tx.payment.findMany({
-        where: { businessId, status: { in: ['PENDING', 'REJECTED'] } },
-        select: { id: true, bookingId: true, orderId: true },
-      });
-      await tx.payment.updateMany({
-        where: { id: { in: pending.map((p) => p.id) } },
-        data: { status: 'CANCELED', statusDetail: 'merchant_disconnected' },
-      });
-      await tx.booking.updateMany({
-        where: {
-          id: { in: ids(pending.map((p) => p.bookingId)) },
-          status: 'PENDING',
-        },
-        data: { status: 'CANCELED' },
-      });
-      await tx.order.updateMany({
-        where: {
-          id: { in: ids(pending.map((p) => p.orderId)) },
-          status: 'PENDING_PAYMENT',
-        },
-        data: { status: 'CANCELED' },
-      });
-      await tx.business.update({
-        where: { id: businessId },
-        data: { onlinePaymentMode: 'OFF' },
-      });
-      await tx.merchantPaymentConnection.updateMany({
-        where: { businessId },
-        data: {
-          status: 'DISCONNECTED',
-          accessTokenEnc: null,
-          refreshTokenEnc: null,
-          tokenExpiresAt: null,
-          lastError: null,
-        },
-      });
+    await this.prisma.merchantPaymentConnection.updateMany({
+      where: { businessId },
+      data: {
+        status: 'DISCONNECTED',
+        accessTokenEnc: null,
+        refreshTokenEnc: null,
+        tokenExpiresAt: null,
+        lastError: null,
+      },
     });
     return this.status(businessId);
   }
@@ -235,6 +207,3 @@ export class ConnectionsService {
     });
   }
 }
-
-const ids = (values: (string | null)[]) =>
-  values.filter((v): v is string => v !== null);

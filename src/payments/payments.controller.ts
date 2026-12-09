@@ -9,7 +9,6 @@ import {
   Inject,
   NotFoundException,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -89,19 +88,7 @@ export class PaymentsController {
     }
   }
 
-  // ——— Cobros ———
-
-  @UseGuards(JwtAuthGuard, TenantGuard)
-  @Roles(MemberRole.OWNER, MemberRole.ADMIN)
-  @HttpCode(200)
-  @Post('businesses/:businessId/payments/:paymentId/refund')
-  refund(
-    @Tenant() t: TenantContext,
-    @CurrentUser() user: JwtPayload,
-    @Param('paymentId', ParseUUIDPipe) paymentId: string,
-  ) {
-    return this.payments.refund(t.businessId, paymentId, user.sub);
-  }
+  // ——— Avisos de pagos ———
 
   /** Notificaciones de pagos de las cuentas de los negocios. */
   @HttpCode(200)

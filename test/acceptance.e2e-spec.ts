@@ -1,15 +1,13 @@
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { PrismaClient } from '@prisma/client';
-import { createHmac, randomBytes } from 'crypto';
 import request from 'supertest';
-import { PaymentsService } from '../src/payments/payments.service';
-import { createBusiness, localDay, sleep, startApp, TestBusiness } from './app';
+import { createBusiness, sleep, startApp, TestBusiness } from './app';
 
 /**
  * Criterios de aceptación imprescindibles (punto 10 del plan maestro) y
  * controles de seguridad, contra la API real y Postgres.
  */
-describe('TURNIX · criterios de aceptación', () => {
+describe('Criterios de aceptación de la base', () => {
   let app: NestExpressApplication;
   let db: PrismaClient;
   let http: () => ReturnType<typeof request>;
@@ -22,26 +20,6 @@ describe('TURNIX · criterios de aceptación', () => {
     await db.$disconnect();
     await app.close();
   });
-
-  const slots = async (b: TestBusiness, day = localDay(3)) =>
-    (
-      await http()
-        .get(
-          `${b.base}/availability?serviceId=${b.serviceId}&staffId=${b.staffId}&date=${day}`,
-        )
-        .set(b.auth)
-    ).body.slots as string[];
-
-  const book = (b: TestBusiness, startsAt: string, firstName = 'Juan') =>
-    http()
-      .post(`${b.base}/bookings`)
-      .set(b.auth)
-      .send({
-        serviceId: b.serviceId,
-        staffId: b.staffId,
-        startsAt,
-        customer: { firstName, lastName: 'Pérez' },
-      });
 
   /** Conecta Mercado Pago (simulado) con la cuenta indicada. */
   async function connectMercadoPago(b: TestBusiness, account: string) {
@@ -67,15 +45,16 @@ describe('TURNIX · criterios de aceptación', () => {
     beforeAll(async () => {
       a = await createBusiness(http);
       b = await createBusiness(http);
-      await book(a, (await slots(a))[2], 'ClienteDeA');
+      await http()
+        .post(`${a.base}/customers`)
+        .set(a.auth)
+        .send({ firstName: 'ClienteDeA', lastName: 'Pérez' });
     });
 
     it.each([
-      'bookings?from=2000-01-01T00:00:00Z&to=2100-01-01T00:00:00Z',
       'customers',
       'members',
       'subscription',
-      'cash/current',
       'integrations/mercadopago',
       'notifications',
     ])('B no puede leer %s de A', async (path) => {
@@ -83,131 +62,24 @@ describe('TURNIX · criterios de aceptación', () => {
       expect(res.status).toBe(403);
     });
 
-    it('los listados de B no incluyen clientes ni turnos de A', async () => {
+    it('los listados de B no incluyen clientes de A', async () => {
       const customers = await http().get(`${b.base}/customers`).set(b.auth);
       expect(JSON.stringify(customers.body)).not.toContain('ClienteDeA');
     });
   });
 
-  describe('2 · cada empresa cobra con su propio Mercado Pago', () => {
-    it('un pago de A no se puede conciliar como de B ni B puede devolverlo', async () => {
-      const a = await createBusiness(http);
-      const b = await createBusiness(http);
-      expect(
-        (await connectMercadoPago(a, 'cuenta-a')).headers.location,
-      ).toContain('mp=connected');
-      expect(
-        (await connectMercadoPago(b, 'cuenta-b')).headers.location,
-      ).toContain('mp=connected');
-      await http()
-        .patch(`${a.base}/settings`)
-        .set(a.auth)
-        .send({ onlinePaymentMode: 'DEPOSIT' });
-
-      const booking = await http()
-        .post(`/api/public/businesses/${a.slug}/bookings`)
-        .send({
-          serviceId: a.serviceId,
-          staffId: a.staffId,
-          startsAt: (await slots(a))[5],
-          customer: {
-            firstName: 'Lu',
-            lastName: 'G',
-            email: 'lu@e2e.test',
-            phone: '1155550000',
-          },
-        });
-      expect(booking.status).toBe(201);
-      const pref = (booking.body.payment.checkoutUrl as string)
-        .split('/')
-        .pop();
-      const paid = await http()
-        .post(`/api/dev/payments/preferences/${pref}/pay`)
-        .send({ result: 'approved' });
-      await sleep(300);
-
-      const payment = await db.payment.findFirstOrThrow({
-        where: { providerPaymentId: paid.body.paymentId },
-      });
-      expect(payment).toMatchObject({ businessId: a.id, status: 'APPROVED' });
-
-      // Notificación con ?business=B: con el token de B el pago no existe → se ignora.
-      const body = {
-        id: `evt_${randomBytes(4).toString('hex')}`,
-        type: 'payment',
-        paymentId: paid.body.paymentId,
-      };
-      const sig = createHmac('sha256', 'turnix-fake-payments')
-        .update(JSON.stringify(body))
-        .digest('hex');
-      const forged = await http()
-        .post(`/api/webhooks/payments/fake?business=${b.id}`)
-        .set('x-fake-signature', sig)
-        .send(body);
-      expect(forged.body.result).toBe('ignored');
-
-      expect(
-        (
-          await http()
-            .post(`${b.base}/payments/${payment.id}/refund`)
-            .set(b.auth)
-        ).status,
-      ).toBe(404);
-      const [connA, connB] = await Promise.all(
-        [a, b].map((x) =>
-          db.merchantPaymentConnection.findUniqueOrThrow({
-            where: { businessId: x.id },
-          }),
-        ),
-      );
-      expect(connA.providerUserId).not.toBe(connB.providerUserId);
-      expect(connA.accessTokenEnc).toMatch(/^v1\./);
-    });
-  });
-
-  describe('3 · una reserva no se confirma dos veces', () => {
-    it('de dos pedidos simultáneos al mismo horario, uno entra y el otro recibe 409', async () => {
-      const a = await createBusiness(http);
-      const slot = (await slots(a))[8];
-      const results = await Promise.all([
-        book(a, slot, 'Uno'),
-        book(a, slot, 'Dos'),
-        book(a, slot, 'Tres'),
-      ]);
-      expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
-    });
-  });
-
-  describe('4 · un negocio no obtiene funciones fuera de su plan', () => {
+  describe('2 · un negocio no obtiene funciones fuera de su plan', () => {
     let starter: TestBusiness;
     beforeAll(async () => {
       starter = await createBusiness(http, 'starter');
     });
 
-    it.each([
-      'cash/current',
-      'inventory/products',
-      `reports/staff?from=${localDay(0)}&to=${localDay(1)}`,
-    ])('Starter no accede a %s', async (path) => {
-      expect(
-        (await http().get(`${starter.base}/${path}`).set(starter.auth)).status,
-      ).toBe(403);
-    });
-
-    it('Starter no puede conectar Mercado Pago ni activar cobros online', async () => {
+    it('Starter no puede conectar Mercado Pago', async () => {
       expect(
         (
           await http()
             .post(`${starter.base}/integrations/mercadopago/connect`)
             .set(starter.auth)
-        ).status,
-      ).toBe(403);
-      expect(
-        (
-          await http()
-            .patch(`${starter.base}/settings`)
-            .set(starter.auth)
-            .send({ onlinePaymentMode: 'DEPOSIT' })
         ).status,
       ).toBe(403);
     });
@@ -228,85 +100,12 @@ describe('TURNIX · criterios de aceptación', () => {
     });
   });
 
-  describe('5 · un webhook duplicado o tardío no duplica ni deshace', () => {
-    it('el mismo cobro notificado varias veces deja un solo comprobante', async () => {
-      const a = await createBusiness(http, 'pro');
-      const co = await http()
-        .post(`${a.base}/subscription/checkout`)
-        .set(a.auth)
-        .send({ planCode: 'pro' });
-      const mandate = (co.body.checkoutUrl as string).split('/').pop()!;
-      await http()
-        .post(`/api/dev/billing/checkouts/${mandate}/authorize`)
-        .send({ result: 'approved' });
-      await db.businessSubscription.update({
-        where: { businessId: a.id },
-        data: { trialEndsAt: new Date(Date.now() - 1000) },
-      });
-      const charge = await http()
-        .post(`/api/dev/billing/subscriptions/${mandate}/charge`)
-        .send({ result: 'approved' });
-      await sleep(300);
-
-      for (let i = 0; i < 3; i++) {
-        const body = {
-          id: `evt_dup_${i}`,
-          topic: 'payment',
-          resourceId: charge.body.id,
-        };
-        const sig = createHmac('sha256', 'turnix-fake-billing')
-          .update(JSON.stringify(body))
-          .digest('hex');
-        await http()
-          .post('/api/webhooks/billing/fake')
-          .set('x-fake-signature', sig)
-          .send(body);
-        await http()
-          .post('/api/webhooks/billing/fake')
-          .set('x-fake-signature', sig)
-          .send(body);
-      }
-      expect(
-        await db.subscriptionInvoice.count({
-          where: { providerPaymentId: charge.body.id },
-        }),
-      ).toBe(1);
-      const sub = (await http().get(`${a.base}/subscription`).set(a.auth)).body;
-      expect(sub.status).toBe('active');
-
-      const forged = await http()
-        .post('/api/webhooks/billing/fake')
-        .set('x-fake-signature', 'falsa')
-        .send({ id: 'x', topic: 'payment', resourceId: charge.body.id });
-      expect(forged.status).toBe(401);
-    });
-  });
-
-  describe('6 · desconectar y reconectar Mercado Pago', () => {
-    it('al desvincular se borran los tokens y se liberan los turnos que esperaban pago', async () => {
+  describe('3 · conectar y desconectar Mercado Pago', () => {
+    it('al desvincular se borran los tokens y se puede volver a conectar', async () => {
       const a = await createBusiness(http);
-      await connectMercadoPago(a, 'cuenta-x');
-      await http()
-        .patch(`${a.base}/settings`)
-        .set(a.auth)
-        .send({ onlinePaymentMode: 'DEPOSIT' });
-      const pending = await http()
-        .post(`/api/public/businesses/${a.slug}/bookings`)
-        .send({
-          serviceId: a.serviceId,
-          staffId: a.staffId,
-          startsAt: (await slots(a))[3],
-          customer: {
-            firstName: 'P',
-            lastName: 'Q',
-            email: 'p@e2e.test',
-            phone: '1155550000',
-          },
-        });
       expect(
-        (await http().get(`/api/public/bookings/${pending.body.manageToken}`))
-          .body.payment.status,
-      ).toBe('PENDING');
+        (await connectMercadoPago(a, 'cuenta-x')).headers.location,
+      ).toContain('mp=connected');
 
       const off = await http()
         .delete(`${a.base}/integrations/mercadopago`)
@@ -316,51 +115,15 @@ describe('TURNIX · criterios de aceptación', () => {
         where: { businessId: a.id },
       });
       expect(conn.accessTokenEnc).toBeNull();
-      expect(
-        (await http().get(`/api/public/bookings/${pending.body.manageToken}`))
-          .body.status,
-      ).toBe('CANCELED');
+      expect(conn.refreshTokenEnc).toBeNull();
 
       expect(
         (await connectMercadoPago(a, 'cuenta-x')).headers.location,
       ).toContain('mp=connected');
     });
-
-    it('si el pago no llega a tiempo, el turno se libera', async () => {
-      const a = await createBusiness(http);
-      await connectMercadoPago(a, 'cuenta-y');
-      await http()
-        .patch(`${a.base}/settings`)
-        .set(a.auth)
-        .send({ onlinePaymentMode: 'DEPOSIT' });
-      const slot = (await slots(a))[6];
-      const res = await http()
-        .post(`/api/public/businesses/${a.slug}/bookings`)
-        .send({
-          serviceId: a.serviceId,
-          staffId: a.staffId,
-          startsAt: slot,
-          customer: {
-            firstName: 'R',
-            lastName: 'S',
-            email: 'r@e2e.test',
-            phone: '1155550000',
-          },
-        });
-      await db.payment.updateMany({
-        where: { businessId: a.id },
-        data: { expiresAt: new Date(Date.now() - 1000) },
-      });
-      await app.get(PaymentsService).expireHolds();
-      expect(
-        (await http().get(`/api/public/bookings/${res.body.manageToken}`)).body
-          .status,
-      ).toBe('CANCELED');
-      expect(await slots(a)).toContain(slot);
-    });
   });
 
-  describe('7 · renovación fallida, devolución, cancelación, restauración y fin de prueba', () => {
+  describe('4 · renovación fallida, cancelación, restauración y fin de prueba', () => {
     it('recorre el ciclo de vida de la suscripción', async () => {
       const a = await createBusiness(http, 'pro');
       // Fin de la prueba sin pago → mora → suspendida (solo lectura).
@@ -381,9 +144,9 @@ describe('TURNIX · criterios de aceptación', () => {
       expect(
         (
           await http()
-            .post(`${a.base}/staff`)
+            .post(`${a.base}/customers`)
             .set(a.auth)
-            .send({ displayName: 'X' })
+            .send({ firstName: 'X', lastName: 'Y' })
         ).status,
       ).toBe(402);
 
@@ -434,327 +197,6 @@ describe('TURNIX · criterios de aceptación', () => {
       sub = (await http().get(`${a.base}/subscription`).set(a.auth)).body;
       expect(sub.status).toBe('canceled');
     });
-
-    it('una seña devuelta queda registrada una sola vez y sale de la caja', async () => {
-      const a = await createBusiness(http);
-      await connectMercadoPago(a, 'cuenta-z');
-      await http()
-        .patch(`${a.base}/settings`)
-        .set(a.auth)
-        .send({ onlinePaymentMode: 'DEPOSIT' });
-      const res = await http()
-        .post(`/api/public/businesses/${a.slug}/bookings`)
-        .send({
-          serviceId: a.serviceId,
-          staffId: a.staffId,
-          startsAt: (await slots(a))[9],
-          customer: {
-            firstName: 'T',
-            lastName: 'U',
-            email: 't@e2e.test',
-            phone: '1155550000',
-          },
-        });
-      const pref = (res.body.payment.checkoutUrl as string).split('/').pop();
-      const paid = await http()
-        .post(`/api/dev/payments/preferences/${pref}/pay`)
-        .send({ result: 'approved' });
-      await sleep(300);
-      const payment = await db.payment.findFirstOrThrow({
-        where: { providerPaymentId: paid.body.paymentId },
-      });
-      expect(
-        (
-          await http()
-            .post(`${a.base}/payments/${payment.id}/refund`)
-            .set(a.auth)
-        ).status,
-      ).toBe(200);
-      await sleep(300);
-      expect(
-        await db.paymentRefund.count({ where: { paymentId: payment.id } }),
-      ).toBe(1);
-      const moves = await db.cashMovement.findMany({
-        where: { paymentId: payment.id },
-      });
-      expect(moves.map((m) => m.type).sort()).toEqual(['EXPENSE', 'INCOME']);
-    });
-  });
-
-  describe('Marca, catálogo online y cuenta del turno', () => {
-    // PNG de 1×1 px.
-    const PNG =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-
-    it('sube logo y banner y se ven en la página pública', async () => {
-      const a = await createBusiness(http);
-      const up = await http()
-        .post(`${a.base}/media`)
-        .set(a.auth)
-        .send({ dataUrl: PNG });
-      expect(up.status).toBe(201);
-      const img = await http().get(`/api/public/media/${up.body.id}`);
-      expect(img.status).toBe(200);
-      expect(img.headers['content-type']).toBe('image/png');
-      expect(img.headers['cross-origin-resource-policy']).toBe('cross-origin');
-      await http().patch(`${a.base}/settings`).set(a.auth).send({
-        logoUrl: up.body.url,
-        bannerUrl: up.body.url,
-        brandColor: '#1d4ed8',
-      });
-      const pub = await http().get(`/api/public/businesses/${a.slug}`);
-      expect(pub.body.business).toMatchObject({
-        logoUrl: up.body.url,
-        bannerUrl: up.body.url,
-        brandColor: '#1d4ed8',
-      });
-      expect(
-        (
-          await http()
-            .post(`${a.base}/media`)
-            .set(a.auth)
-            .send({ dataUrl: 'data:text/html;base64,PGgxPg==' })
-        ).status,
-      ).toBe(400);
-    });
-
-    it('suma productos y servicios al turno, cobra el resto y descuenta stock', async () => {
-      const a = await createBusiness(http);
-      const branch = (
-        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
-      ).id;
-      const product = (
-        await http()
-          .post(`${a.base}/inventory/products`)
-          .set(a.auth)
-          .send({ name: 'Cera', priceCents: 200000 })
-      ).body;
-      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
-        productId: product.id,
-        branchId: branch,
-        type: 'PURCHASE',
-        quantity: 5,
-      });
-      const extra = (
-        await http()
-          .post(`${a.base}/services`)
-          .set(a.auth)
-          .send({ name: 'Barba', durationMinutes: 15, priceCents: 500000 })
-      ).body;
-      const booking = await book(a, (await slots(a))[3]);
-      expect(booking.status).toBe(201);
-      const b = `${a.base}/bookings/${booking.body.id}`;
-
-      await http()
-        .post(`${b}/items`)
-        .set(a.auth)
-        .send({ productId: product.id, quantity: 2 });
-      const bill = await http()
-        .post(`${b}/items`)
-        .set(a.auth)
-        .send({ serviceId: extra.id, quantity: 1 });
-      // Corte 10.000 + 2 × Cera 2.000 + Barba 5.000
-      expect(bill.body).toMatchObject({
-        totalCents: 1900000,
-        paidCents: 0,
-        dueCents: 1900000,
-      });
-
-      // Paga 15.000 con posnet; el resto queda en su cuenta corriente.
-      const paid = await http()
-        .post(`${b}/checkout`)
-        .set(a.auth)
-        .send({ method: 'CARD', amountCents: 1500000 });
-      expect(paid.status).toBe(200);
-      expect(paid.body).toMatchObject({
-        paidCents: 1500000,
-        onAccountCents: 400000,
-        dueCents: 0,
-        status: 'COMPLETED',
-      });
-      const stock = await db.productStock.findFirstOrThrow({
-        where: { productId: product.id },
-      });
-      expect(stock.quantity).toBe(3);
-      expect(
-        (
-          await http()
-            .post(`${b}/items`)
-            .set(a.auth)
-            .send({ productId: product.id, quantity: 1 })
-        ).status,
-      ).toBe(409);
-    });
-
-    it('catálogo online: pedido para retirar, cobro en el local y entrega', async () => {
-      const a = await createBusiness(http);
-      const branch = (
-        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
-      ).id;
-      const product = (
-        await http().post(`${a.base}/inventory/products`).set(a.auth).send({
-          name: 'Shampoo',
-          priceCents: 800000,
-          onlineAvailable: true,
-          description: 'Para todo tipo de pelo',
-        })
-      ).body;
-      await http()
-        .post(`${a.base}/inventory/products`)
-        .set(a.auth)
-        .send({ name: 'Interno', priceCents: 100 });
-      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
-        productId: product.id,
-        branchId: branch,
-        type: 'PURCHASE',
-        quantity: 2,
-      });
-
-      const catalog = await http().get(
-        `/api/public/businesses/${a.slug}/catalog`,
-      );
-      expect(catalog.body.products).toEqual([
-        expect.objectContaining({
-          name: 'Shampoo',
-          inStock: true,
-          description: 'Para todo tipo de pelo',
-        }),
-      ]);
-      const customer = {
-        firstName: 'Mia',
-        lastName: 'R',
-        email: `mia-${Date.now()}@e2e.test`,
-        phone: '1155551111',
-      };
-      expect(
-        (
-          await http()
-            .post(`/api/public/businesses/${a.slug}/orders`)
-            .send({
-              customer,
-              items: [{ productId: product.id, quantity: 3 }],
-              paymentMode: 'IN_STORE',
-            })
-        ).status,
-      ).toBe(409);
-      // Sin Mercado Pago conectado no se ofrece el pago online.
-      expect(
-        (
-          await http()
-            .post(`/api/public/businesses/${a.slug}/orders`)
-            .send({
-              customer,
-              items: [{ productId: product.id, quantity: 1 }],
-              paymentMode: 'ONLINE',
-            })
-        ).status,
-      ).toBe(400);
-      const placed = await http()
-        .post(`/api/public/businesses/${a.slug}/orders`)
-        .send({
-          customer,
-          items: [{ productId: product.id, quantity: 2 }],
-          paymentMode: 'IN_STORE',
-        });
-      expect(placed.status).toBe(201);
-      expect(
-        (await http().get(`/api/public/orders/${placed.body.token}`)).body,
-      ).toMatchObject({
-        status: 'PLACED',
-        totalCents: 1600000,
-      });
-
-      const order = (await http().get(`${a.base}/orders`).set(a.auth)).body[0];
-      expect(
-        (
-          await http()
-            .post(`${a.base}/orders/${order.id}/deliver`)
-            .set(a.auth)
-            .send({})
-        ).status,
-      ).toBe(409);
-      expect(
-        (
-          await http()
-            .post(`${a.base}/orders/${order.id}/pay`)
-            .set(a.auth)
-            .send({ method: 'TRANSFER' })
-        ).body.status,
-      ).toBe('PAID');
-      expect(
-        (
-          await http()
-            .post(`${a.base}/orders/${order.id}/deliver`)
-            .set(a.auth)
-            .send({})
-        ).body.status,
-      ).toBe('DELIVERED');
-      const stock = await db.productStock.findFirstOrThrow({
-        where: { productId: product.id },
-      });
-      expect(stock.quantity).toBe(0);
-      const income = await db.cashMovement.findFirstOrThrow({
-        where: { orderId: order.id },
-      });
-      expect(income).toMatchObject({
-        method: 'TRANSFER',
-        amountCents: 1600000,
-      });
-    });
-
-    it('pedido pagado online con Mercado Pago queda pago y entra a la caja', async () => {
-      const a = await createBusiness(http);
-      await connectMercadoPago(a, `cuenta-cat-${Date.now()}`);
-      const branch = (
-        await db.branch.findFirstOrThrow({ where: { businessId: a.id } })
-      ).id;
-      const product = (
-        await http()
-          .post(`${a.base}/inventory/products`)
-          .set(a.auth)
-          .send({ name: 'Peine', priceCents: 300000, onlineAvailable: true })
-      ).body;
-      await http().post(`${a.base}/inventory/movements`).set(a.auth).send({
-        productId: product.id,
-        branchId: branch,
-        type: 'PURCHASE',
-        quantity: 1,
-      });
-      expect(
-        (await http().get(`/api/public/businesses/${a.slug}/catalog`)).body
-          .onlinePayment,
-      ).toBe(true);
-      const placed = await http()
-        .post(`/api/public/businesses/${a.slug}/orders`)
-        .send({
-          customer: {
-            firstName: 'Leo',
-            lastName: 'P',
-            email: `leo-${Date.now()}@e2e.test`,
-            phone: '1155552222',
-          },
-          items: [{ productId: product.id, quantity: 1 }],
-          paymentMode: 'ONLINE',
-        });
-      expect(placed.status).toBe(201);
-      const pref = (placed.body.checkoutUrl as string).split('/').pop();
-      await http()
-        .post(`/api/dev/payments/preferences/${pref}/pay`)
-        .send({ result: 'approved' });
-      await sleep(300);
-      expect(
-        (await http().get(`/api/public/orders/${placed.body.token}`)).body
-          .status,
-      ).toBe('PAID');
-      const order = await db.order.findUniqueOrThrow({
-        where: { publicToken: placed.body.token },
-      });
-      expect(
-        await db.cashMovement.count({
-          where: { orderId: order.id, method: 'MERCADOPAGO', type: 'INCOME' },
-        }),
-      ).toBe(1);
-    });
   });
 
   describe('Panel Super Admin', () => {
@@ -797,9 +239,9 @@ describe('TURNIX · criterios de aceptación', () => {
       expect(
         (
           await http()
-            .post(`${target.base}/staff`)
+            .post(`${target.base}/customers`)
             .set(target.auth)
-            .send({ displayName: 'X' })
+            .send({ firstName: 'X', lastName: 'Y' })
         ).status,
       ).toBe(402);
       const on = await http()
@@ -867,7 +309,7 @@ describe('TURNIX · criterios de aceptación', () => {
         email: ownerEmail,
         company: 'Cadena Norte',
         branches: 12,
-        message: 'Somos 12 sucursales',
+        message: 'Somos 12 sucursales y vendemos a cuenta corriente',
       });
       expect(sent.status).toBe(201);
       expect(
@@ -885,17 +327,13 @@ describe('TURNIX · criterios de aceptación', () => {
         .set(admin.auth)
         .send({
           businessName: 'Cadena Norte',
-          category: 'BEAUTY',
+          category: 'OTHER',
           ownerEmail: ownerEmail,
-          branches: ['Centro', 'Palermo', 'Belgrano'],
           plan: {
             monthlyPriceCents: 25000000,
             yearlyPriceCents: 250000000,
-            maxStaff: 60,
             maxMembers: 30,
-            maxBranches: 12,
-            maxResources: 50,
-            features: ['bookings', 'public_portal', 'reminders', 'cash'],
+            features: ['online_payments', 'reminders', 'whatsapp'],
           },
           months: 3,
           leadId: lead.id,
@@ -929,42 +367,12 @@ describe('TURNIX · criterios de aceptación', () => {
       expect(membership.role).toBe('OWNER');
       expect(membership.business.subscription).toMatchObject({
         status: 'active',
-        plan: { maxStaff: 60, maxBranches: 12, isCustom: true },
+        plan: { maxMembers: 30, isCustom: true },
       });
-      expect(
-        await db.branch.count({
-          where: { businessId: created.body.businessId },
-        }),
-      ).toBe(3);
       expect(
         (await db.salesLead.findUniqueOrThrow({ where: { id: lead.id } }))
           .status,
       ).toBe('WON');
-
-      // Más sucursales que el plan: se rechaza.
-      expect(
-        (
-          await http()
-            .post('/api/admin/businesses')
-            .set(admin.auth)
-            .send({
-              businessName: 'Otra',
-              category: 'OTHER',
-              ownerEmail: `otra-${ownerEmail}`,
-              branches: ['A', 'B'],
-              plan: {
-                monthlyPriceCents: 0,
-                yearlyPriceCents: 0,
-                maxStaff: 1,
-                maxMembers: 1,
-                maxBranches: 1,
-                maxResources: 0,
-                features: [],
-              },
-              reason: 'Prueba de límites',
-            })
-        ).status,
-      ).toBe(400);
     });
 
     it('edita precios y contenido de un plan y se ve en /precios', async () => {
@@ -1106,7 +514,7 @@ describe('TURNIX · criterios de aceptación', () => {
 
     it('las rutas del panel exigen un token válido', async () => {
       const a = await createBusiness(http, 'starter');
-      expect((await http().get(`${a.base}/bookings`)).status).toBe(401);
+      expect((await http().get(`${a.base}/customers`)).status).toBe(401);
       expect(
         (
           await http()

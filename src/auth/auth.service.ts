@@ -62,7 +62,6 @@ export class AuthService {
           slug,
           category: dto.category,
           members: { create: { userId: user.id, role: MemberRole.OWNER } },
-          branches: { create: { name: 'Sucursal principal' } },
           subscription: {
             create: {
               planId: plan.id,

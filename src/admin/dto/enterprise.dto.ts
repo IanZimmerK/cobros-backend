@@ -1,7 +1,6 @@
 import { BusinessCategory, LeadStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsEnum,
@@ -43,25 +42,16 @@ export class LeadsQuery {
 class CustomPlanDto {
   @IsInt() @Min(0) @Max(1_000_000_000) monthlyPriceCents!: number;
   @IsInt() @Min(0) @Max(2_147_483_647) yearlyPriceCents!: number;
-  @IsInt() @Min(1) @Max(10_000) maxStaff!: number;
   @IsInt() @Min(1) @Max(10_000) maxMembers!: number;
-  @IsInt() @Min(1) @Max(10_000) maxBranches!: number;
-  @IsInt() @Min(0) @Max(10_000) maxResources!: number;
   @IsArray() @IsIn(PLAN_FEATURES, { each: true }) features!: string[];
 }
 
-/** Alta de una empresa Enterprise configurada por el equipo de TURNIX. */
+/** Alta de una empresa Enterprise configurada por el equipo de la plataforma. */
 export class CreateCustomBusinessDto {
   @IsString() @MinLength(2) @MaxLength(120) businessName!: string;
   @IsEnum(BusinessCategory) category!: BusinessCategory;
   @IsOptional() @IsString() @MaxLength(60) timezone?: string;
   @IsEmail() ownerEmail!: string;
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @IsString({ each: true })
-  @MaxLength(80, { each: true })
-  branches?: string[];
   @IsDefined()
   @IsObject()
   @ValidateNested()

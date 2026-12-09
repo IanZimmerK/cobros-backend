@@ -2,7 +2,6 @@ import { frontendUrl } from '../config/frontend-url';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
-import { CashModule } from '../cash/cash.module';
 import { TokenCipher } from '../common/token-cipher';
 import { ConnectionsService, TOKEN_CIPHER } from './connections.service';
 import { PaymentsController } from './payments.controller';
@@ -15,7 +14,7 @@ import {
 } from './providers/merchant-provider';
 
 /**
- * PAYMENTS_PROVIDER=mercadopago: aplicación TURNIX de Mercado Pago
+ * PAYMENTS_PROVIDER=mercadopago: aplicación de Mercado Pago de la plataforma
  * (MP_APP_CLIENT_ID, MP_APP_CLIENT_SECRET, MP_APP_WEBHOOK_SECRET).
  * PAYMENTS_PROVIDER=fake (por defecto fuera de producción): simulador local.
  */
@@ -56,7 +55,6 @@ function tokenCipher(config: ConfigService) {
 }
 
 @Module({
-  imports: [CashModule],
   controllers: [PaymentsController],
   providers: [
     ConnectionsService,
