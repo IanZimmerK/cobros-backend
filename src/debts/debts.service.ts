@@ -129,6 +129,7 @@ export class DebtsService {
       businessId,
       ...(query.customerId && { customerId: query.customerId }),
       ...(query.status && { status: query.status }),
+      ...(query.open && { status: { in: [...OPEN_STATUSES] } }),
       ...(query.overdue && {
         status: { in: [...OPEN_STATUSES] },
         dueDate: { lt: todayIn(business.timezone) },
@@ -142,6 +143,35 @@ export class DebtsService {
       orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
       take: 200,
     });
+  }
+
+  /** Totales para el panel: lo que se debe y lo vencido, en centavos y cantidad. */
+  async summary(businessId: string) {
+    const business = await this.prisma.business.findUniqueOrThrow({
+      where: { id: businessId },
+      select: { timezone: true },
+    });
+    const open = { businessId, status: { in: [...OPEN_STATUSES] } };
+    const [all, overdue] = await Promise.all([
+      this.prisma.debt.aggregate({
+        where: open,
+        _sum: { expectedCents: true, paidCents: true },
+        _count: true,
+      }),
+      this.prisma.debt.aggregate({
+        where: { ...open, dueDate: { lt: todayIn(business.timezone) } },
+        _sum: { expectedCents: true, paidCents: true },
+        _count: true,
+      }),
+    ]);
+    const balance = (a: typeof all) =>
+      (a._sum.expectedCents ?? 0) - (a._sum.paidCents ?? 0);
+    return {
+      openCents: balance(all),
+      openCount: all._count,
+      overdueCents: balance(overdue),
+      overdueCount: overdue._count,
+    };
   }
 
   async detail(businessId: string, id: string) {

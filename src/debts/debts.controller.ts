@@ -59,6 +59,11 @@ export class DebtsController {
     return this.debts.list(t.businessId, query);
   }
 
+  @Get('summary')
+  summary(@Tenant() t: TenantContext) {
+    return this.debts.summary(t.businessId);
+  }
+
   @Get(':id')
   detail(@Tenant() t: TenantContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.debts.detail(t.businessId, id);
