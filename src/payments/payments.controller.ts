@@ -28,7 +28,11 @@ import { Roles } from '../tenancy/roles.decorator';
 import { Tenant, type TenantContext } from '../tenancy/tenant.decorator';
 import { TenantGuard } from '../tenancy/tenant.guard';
 import { ConnectionsService } from './connections.service';
-import { SimulateOAuthDto, SimulatePaymentDto } from './dto/payments.dto';
+import {
+  SimulateOAuthDto,
+  SimulatePaymentDto,
+  SimulateTransferDto,
+} from './dto/payments.dto';
 import { PaymentsService } from './payments.service';
 import { FakeMerchantProvider } from './providers/fake-merchant.provider';
 import {
@@ -60,6 +64,15 @@ export class PaymentsController {
   @Post('businesses/:businessId/integrations/mercadopago/connect')
   connect(@Tenant() t: TenantContext, @CurrentUser() user: JwtPayload) {
     return this.connections.start(t.businessId, user.sub);
+  }
+
+  /** Trae ya los pagos de las últimas 48 h (además de la consulta automática). */
+  @UseGuards(JwtAuthGuard, TenantGuard)
+  @Roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.RECEPTIONIST)
+  @HttpCode(200)
+  @Post('businesses/:businessId/integrations/mercadopago/sync')
+  async sync(@Tenant() t: TenantContext) {
+    return { created: await this.payments.syncRecent(t.businessId) };
   }
 
   @UseGuards(JwtAuthGuard, TenantGuard)
@@ -138,6 +151,30 @@ export class PaymentsController {
   @Post('dev/payments/preferences/:id/pay')
   pay(@Param('id') id: string, @Body() dto: SimulatePaymentDto) {
     return this.fake().pay(id, dto.result);
+  }
+
+  /** Simula una transferencia a la cuenta y entrega el aviso firmado, como Mercado Pago. */
+  @HttpCode(200)
+  @Post('dev/payments/accounts/:account/transfers')
+  async transfer(
+    @Param('account') account: string,
+    @Body() dto: SimulateTransferDto,
+  ) {
+    const { payment, webhook } = this.fake().receiveTransfer(account, dto);
+    const result = await this.payments.ingestWebhook(
+      this.provider.name,
+      undefined,
+      {
+        headers: { 'x-fake-signature': webhook.signature },
+        query: {},
+        body: webhook.body,
+      },
+    );
+    return {
+      paymentId: payment.id,
+      operationCode: payment.operationCode,
+      result,
+    };
   }
 
   private fake() {

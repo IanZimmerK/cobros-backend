@@ -34,6 +34,64 @@ interface MpPayment {
   transaction_amount: number;
   currency_id: string;
   date_approved?: string | null;
+  date_created?: string | null;
+  collector_id?: number | string | null;
+  operation_type?: string | null;
+  payment_method_id?: string | null;
+  point_of_interaction?: { type?: string; sub_type?: string } | null;
+  transaction_details?: {
+    transaction_id?: string | null;
+    e2e_id?: string | null;
+  } | null;
+  payer?: {
+    id?: number | string | null;
+    email?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    identification?: { number?: string | null } | null;
+  } | null;
+}
+
+/** Pago de Mercado Pago a nuestro formato. Exportado para probarlo. */
+export function mapMpPayment(p: MpPayment): MerchantPayment {
+  const collectorId = p.collector_id != null ? String(p.collector_id) : null;
+  const channel =
+    p.point_of_interaction?.sub_type ?? p.point_of_interaction?.type ?? null;
+  const intraMp =
+    p.operation_type === 'money_transfer' || channel === 'INTRA_PSP';
+  // En transferencias desde bancos el "pagador" es el propio dueño de la cuenta:
+  // solo se guarda cuando es otra persona.
+  const payerIsOther =
+    p.payer?.id != null && String(p.payer.id) !== collectorId;
+  const name = [p.payer?.first_name, p.payer?.last_name]
+    .filter(Boolean)
+    .join(' ');
+  return {
+    id: String(p.id),
+    externalReference: p.external_reference ?? null,
+    status: mapStatus(p.status),
+    statusDetail: p.status_detail ?? null,
+    amountCents: toCents(p.transaction_amount),
+    currency: p.currency_id,
+    approvedAt: p.date_approved ? new Date(p.date_approved) : null,
+    createdAt: p.date_created ? new Date(p.date_created) : null,
+    collectorId,
+    operationType: p.operation_type ?? null,
+    paymentMethodId: p.payment_method_id ?? null,
+    channel,
+    operationCode: intraMp
+      ? String(p.id)
+      : (p.transaction_details?.e2e_id ??
+        p.transaction_details?.transaction_id ??
+        null),
+    payer: payerIsOther
+      ? {
+          name: name || null,
+          email: p.payer?.email ?? null,
+          taxId: p.payer?.identification?.number ?? null,
+        }
+      : null,
+  };
 }
 
 /**
@@ -124,15 +182,31 @@ export class MercadoPagoMerchantProvider implements MerchantProvider {
       'GET',
       `/v1/payments/${encodeURIComponent(paymentId)}`,
     );
-    return {
-      id: String(p.id),
-      externalReference: p.external_reference ?? null,
-      status: mapStatus(p.status),
-      statusDetail: p.status_detail ?? null,
-      amountCents: toCents(p.transaction_amount),
-      currency: p.currency_id,
-      approvedAt: p.date_approved ? new Date(p.date_approved) : null,
-    };
+    return mapMpPayment(p);
+  }
+
+  async listPayments(accessToken: string, since: Date) {
+    const out: MerchantPayment[] = [];
+    const limit = 50;
+    for (let offset = 0; offset < 1000; offset += limit) {
+      const params = new URLSearchParams({
+        sort: 'date_created',
+        criteria: 'desc',
+        range: 'date_created',
+        begin_date: since.toISOString(),
+        end_date: new Date().toISOString(),
+        limit: String(limit),
+        offset: String(offset),
+      });
+      const page = await this.request<{ results: MpPayment[] }>(
+        accessToken,
+        'GET',
+        `/v1/payments/search?${params.toString()}`,
+      );
+      out.push(...page.results.map(mapMpPayment));
+      if (page.results.length < limit) break;
+    }
+    return out;
   }
 
   async refund(accessToken: string, paymentId: string, amountCents?: number) {
@@ -148,7 +222,7 @@ export class MercadoPagoMerchantProvider implements MerchantProvider {
   parseWebhook(req: WebhookRequest): MerchantWebhook | null {
     const n = verifyMercadoPagoNotification(req, this.webhookSecret);
     return n.type === 'payment'
-      ? { eventKey: n.eventKey, paymentId: n.dataId }
+      ? { eventKey: n.eventKey, paymentId: n.dataId, accountUserId: n.userId }
       : null;
   }
 
