@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
@@ -17,6 +18,8 @@ import { Tenant, type TenantContext } from '../tenancy/tenant.decorator';
 import { TenantGuard } from '../tenancy/tenant.guard';
 import { DebtsService } from './debts.service';
 import { CancelDebtDto, CreateDebtDto, ListDebtsQuery } from './dto/debt.dto';
+import { ConfirmImportDto, PreviewImportDto } from './import/import.dto';
+import { DebtImportService } from './import/import.service';
 
 const FRONT_DESK = [
   MemberRole.OWNER,
@@ -27,11 +30,38 @@ const FRONT_DESK = [
 @UseGuards(JwtAuthGuard, TenantGuard)
 @Controller('businesses/:businessId/debts')
 export class DebtsController {
-  constructor(private readonly debts: DebtsService) {}
+  constructor(
+    private readonly debts: DebtsService,
+    private readonly importer: DebtImportService,
+  ) {}
+
+  /** Lee una planilla y muestra qué se importaría. No guarda nada. */
+  @Roles(...FRONT_DESK)
+  @HttpCode(200)
+  @Post('import/preview')
+  previewImport(@Body() dto: PreviewImportDto) {
+    return this.importer.preview(dto);
+  }
+
+  /** Crea clientes y deudas con las filas aceptadas en la vista previa. */
+  @Roles(MemberRole.OWNER, MemberRole.ADMIN)
+  @Post('import')
+  confirmImport(
+    @Tenant() t: TenantContext,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: ConfirmImportDto,
+  ) {
+    return this.importer.confirm(t.businessId, user.sub, dto);
+  }
 
   @Get()
   list(@Tenant() t: TenantContext, @Query() query: ListDebtsQuery) {
     return this.debts.list(t.businessId, query);
+  }
+
+  @Get('summary')
+  summary(@Tenant() t: TenantContext) {
+    return this.debts.summary(t.businessId);
   }
 
   @Get(':id')

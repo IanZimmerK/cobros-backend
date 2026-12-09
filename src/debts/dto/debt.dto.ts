@@ -29,6 +29,11 @@ export class CreateDebtDto {
 
 export class ListDebtsQuery {
   @IsOptional() @IsEnum(DebtStatus) status?: DebtStatus;
+  /** Solo abiertas o con pago parcial. */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  open?: boolean;
   @IsOptional() @IsUUID() customerId?: string;
   /** Solo vencidas (abiertas o parciales con vencimiento pasado). */
   @IsOptional()
