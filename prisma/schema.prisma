@@ -125,6 +125,10 @@ model Business {
   members           Membership[]
   invitations       Invitation[]
   customers         Customer[]
+  debts             Debt[]
+  payments          Payment[]
+  allocations       Allocation[]
+  receipts          Receipt[]
   subscription      BusinessSubscription?
   auditLogs         AuditLog[]
   paymentConnection MerchantPaymentConnection?
@@ -162,19 +166,30 @@ model Invitation {
 }
 
 model Customer {
-  id         String   @id @default(uuid())
-  businessId String
-  firstName  String
-  lastName   String
-  email      String?
-  phone      String?
-  notes      String?
-  createdAt  DateTime @default(now())
+  id              String   @id @default(uuid())
+  businessId      String
+  firstName       String
+  lastName        String
+  email           String?
+  // Número de WhatsApp: a este número salen los recordatorios.
+  phone           String?
+  // CUIT o DNI, solo dígitos. Sirve para reconocer comprobantes.
+  taxId           String?
+  // Plazo habitual en días para el vencimiento de sus deudas.
+  paymentTermDays Int?
+  // Pausa manual de recordatorios para este cliente.
+  remindersPaused Boolean  @default(false)
+  notes           String?
+  createdAt       DateTime @default(now())
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  debts    Debt[]
+  payments Payment[]
+  receipts Receipt[]
 
   @@unique([businessId, email])
   @@index([businessId])
+  @@index([businessId, taxId])
 }
 
 // Cuenta de Mercado Pago del negocio, vinculada por OAuth. Los tokens se guardan
@@ -428,4 +443,200 @@ model MediaAsset {
   createdAt  DateTime @default(now())
 
   @@index([businessId])
+}
+
+// ——— Cobranza (Etapa 1) ———
+
+enum DebtStatus {
+  OPEN // sin pagos
+  PARTIAL // con pagos que no cubren el total
+  PAID
+  CANCELED
+}
+
+enum DebtSource {
+  MANUAL
+  IMPORT // carga desde Excel o CSV
+  MONTHLY_CLOSE // cierre de mes: agrupa consumos del mes
+}
+
+// Lo que un cliente le debe al negocio. vencida = dueDate pasado y no pagada
+// (se calcula, no se guarda).
+model Debt {
+  id            String     @id @default(uuid())
+  businessId    String
+  customerId    String
+  concept       String
+  // Importe original de la deuda, en centavos.
+  amountCents   Int
+  // Importe que se le pide al cliente: el original con centavos que no se
+  // repiten entre las deudas abiertas del negocio. Así un pago por ese monto
+  // exacto se imputa solo. Índice único parcial en la migración.
+  expectedCents Int
+  // Suma de las imputaciones vigentes.
+  paidCents     Int        @default(0)
+  status        DebtStatus @default(OPEN)
+  source        DebtSource @default(MANUAL)
+  issuedAt      DateTime   @default(now()) @db.Date
+  dueDate       DateTime   @db.Date
+  // Mes cerrado que agrupa esta deuda ("2026-12"), para cierres de mes.
+  period        String?
+  // Referencia externa: número de factura o fila del Excel importado.
+  externalRef   String?
+  notes         String?
+  paidAt        DateTime?
+  canceledAt    DateTime?
+  createdById   String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  allocations Allocation[]
+
+  @@index([businessId, status, dueDate])
+  @@index([businessId, customerId])
+  @@index([businessId, expectedCents])
+}
+
+enum PaymentSource {
+  MERCADOPAGO
+  MANUAL // efectivo u otro medio marcado a mano
+}
+
+enum PaymentMatchStatus {
+  UNMATCHED // sin imputar: va a la bandeja "por revisar"
+  PARTIAL // imputado en parte
+  MATCHED // imputado completo
+  IGNORED // no es un cobro de deudas (p. ej. una venta del día)
+}
+
+// Un ingreso de dinero: leído del proveedor (Mercado Pago) o cargado a mano.
+model Payment {
+  id                String             @id @default(uuid())
+  businessId        String
+  source            PaymentSource
+  // Id del pago en el proveedor (único por negocio y origen).
+  providerPaymentId String?
+  amountCents       Int
+  currency          String             @default("ARS")
+  // Fecha y hora en que el dinero entró, en UTC.
+  receivedAt        DateTime
+  // Código de la transferencia que figura en el comprobante: COELSA (e2e_id)
+  // para bancos y billeteras, o el N.° de operación de Mercado Pago.
+  operationCode     String?
+  // Datos del proveedor útiles para conciliar (p. ej. account_fund, cvu, INTER_PSP).
+  operationType     String?
+  paymentMethodId   String?
+  channel           String?
+  // Quién pagó, cuando el proveedor lo informa (pagos entre cuentas de Mercado Pago).
+  payerName         String?
+  payerEmail        String?
+  payerTaxId        String?
+  // Cliente al que se atribuye el pago (por imputación o a mano).
+  customerId        String?
+  matchStatus       PaymentMatchStatus @default(UNMATCHED)
+  allocatedCents    Int                @default(0)
+  notes             String?
+  createdById       String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer    Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  allocations Allocation[]
+  receipts    Receipt[]
+
+  @@unique([businessId, source, providerPaymentId])
+  @@index([businessId, matchStatus, receivedAt])
+  @@index([businessId, amountCents])
+  @@index([businessId, operationCode])
+}
+
+enum AllocationMethod {
+  EXACT_AMOUNT // el pago coincide con el monto único de una deuda
+  RECEIPT_CODE // el código del comprobante coincide con el del pago
+  AMOUNT_AND_TIME // monto y hora del comprobante, con un solo candidato
+  MANUAL // lo confirmó una persona desde la bandeja o la ficha
+}
+
+// Imputación: qué parte de un pago cancela qué deuda. Un pago puede cubrir
+// varias deudas y una deuda puede pagarse en varias veces. Deshacer una
+// imputación la marca como revertida; no se borra.
+model Allocation {
+  id           String           @id @default(uuid())
+  businessId   String
+  paymentId    String
+  debtId       String
+  amountCents  Int
+  method       AllocationMethod
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  reversedAt   DateTime?
+  reversedById String?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  payment  Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  debt     Debt     @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([paymentId])
+  @@index([debtId])
+}
+
+enum ReceiptSource {
+  WHATSAPP
+  UPLOAD // subido desde el panel
+}
+
+enum ReceiptStatus {
+  PENDING // esperando la lectura con IA
+  READ // leído, sin pago coincidente todavía
+  MATCHED // coincide con un pago real de la cuenta
+  NEEDS_REVIEW // dudoso: lo decide una persona
+  FAKE // el código no existe en la cuenta
+  REUSED // el pago ya estaba respaldado por otro comprobante
+  REJECTED // descartado por una persona
+}
+
+// Comprobante de transferencia que manda el cliente. La IA lee sus datos y se
+// contrastan con los pagos reales de la cuenta (antifraude).
+model Receipt {
+  id             String        @id @default(uuid())
+  businessId     String
+  source         ReceiptSource
+  status         ReceiptStatus @default(PENDING)
+  // Imagen o PDF guardado (MediaAsset).
+  mediaAssetId   String?
+  mimeType       String?
+  // Teléfono desde el que llegó (WhatsApp).
+  fromPhone      String?
+  customerId     String?
+  // Datos leídos del comprobante.
+  amountCents    Int?
+  paidAt         DateTime?
+  payerName      String?
+  payerTaxId     String?
+  bankName       String?
+  // Código tal como figura y normalizado (O→0, I→1, sin espacios ni guiones).
+  operationCode  String?
+  normalizedCode String?
+  // Confianza de la lectura (0 a 1) y salida completa del modelo.
+  confidence     Float?
+  extraction     Json?
+  // Pago real con el que coincide.
+  paymentId      String?
+  reviewNote     String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payment  Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, status, createdAt])
+  @@index([businessId, normalizedCode])
+  @@index([paymentId])
 }
