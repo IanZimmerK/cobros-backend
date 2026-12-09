@@ -1,0 +1,42 @@
+import { DebtStatus } from '@prisma/client';
+import { Transform } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export class CreateDebtDto {
+  @IsUUID() customerId!: string;
+  @IsString() @MinLength(1) @MaxLength(200) concept!: string;
+  /** Importe en centavos. */
+  @IsInt() @Min(1) @Max(2_000_000_000) amountCents!: number;
+  /** Fecha de emisión (YYYY-MM-DD). Por defecto, hoy. */
+  @IsOptional() @IsISO8601({ strict: true }) issuedAt?: string;
+  /** Vencimiento (YYYY-MM-DD). Por defecto, emisión + plazo habitual del cliente. */
+  @IsOptional() @IsISO8601({ strict: true }) dueDate?: string;
+  @IsOptional() @IsString() @MaxLength(100) externalRef?: string;
+  @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+}
+
+export class ListDebtsQuery {
+  @IsOptional() @IsEnum(DebtStatus) status?: DebtStatus;
+  @IsOptional() @IsUUID() customerId?: string;
+  /** Solo vencidas (abiertas o parciales con vencimiento pasado). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  overdue?: boolean;
+}
+
+export class CancelDebtDto {
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}

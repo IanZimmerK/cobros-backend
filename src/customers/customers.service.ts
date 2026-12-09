@@ -17,9 +17,11 @@ export class CustomersService {
       where: {
         businessId,
         ...(contains && {
-          OR: ['firstName', 'lastName', 'email', 'phone'].map((field) => ({
-            [field]: { contains, mode: Prisma.QueryMode.insensitive },
-          })),
+          OR: ['firstName', 'lastName', 'email', 'phone', 'taxId'].map(
+            (field) => ({
+              [field]: { contains, mode: Prisma.QueryMode.insensitive },
+            }),
+          ),
         }),
       },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
