@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { DebtSource, Prisma } from '@prisma/client';
 import {
   candidateRange,
   pickExpectedCents,
@@ -30,7 +30,12 @@ export function todayIn(timezone: string, now = new Date()) {
 export class DebtsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(businessId: string, userId: string, dto: CreateDebtDto) {
+  async create(
+    businessId: string,
+    userId: string,
+    dto: CreateDebtDto,
+    options: { source?: DebtSource; defaultTermDays?: number } = {},
+  ) {
     const [business, customer] = await Promise.all([
       this.prisma.business.findUniqueOrThrow({
         where: { id: businessId },
@@ -48,7 +53,10 @@ export class DebtsService {
       : todayIn(business.timezone);
     const dueDate = dto.dueDate
       ? toDate(dto.dueDate)
-      : new Date(issuedAt.getTime() + (customer.paymentTermDays ?? 0) * DAY_MS);
+      : new Date(
+          issuedAt.getTime() +
+            (customer.paymentTermDays ?? options.defaultTermDays ?? 0) * DAY_MS,
+        );
     if (dueDate < issuedAt)
       throw new BadRequestException(
         'El vencimiento no puede ser anterior a la emisión',
@@ -73,6 +81,7 @@ export class DebtsService {
             dueDate,
             externalRef: dto.externalRef,
             notes: dto.notes,
+            source: options.source ?? 'MANUAL',
             createdById: userId,
           },
         });
