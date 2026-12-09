@@ -1,3 +1,4 @@
+import { CollectionsModule } from '../collections/collections.module';
 import { frontendUrl } from '../config/frontend-url';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -55,6 +56,7 @@ function tokenCipher(config: ConfigService) {
 }
 
 @Module({
+  imports: [CollectionsModule],
   controllers: [PaymentsController],
   providers: [
     ConnectionsService,

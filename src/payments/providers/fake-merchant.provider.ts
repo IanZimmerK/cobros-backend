@@ -35,6 +35,17 @@ export interface FakeMerchantWebhookBody {
   id: string;
   type: 'payment';
   paymentId: string;
+  accountUserId?: string;
+}
+
+export interface FakeTransfer {
+  amountCents: number;
+  /** Código COELSA del comprobante. Por defecto, uno al azar. */
+  operationCode?: string;
+  /** INTER_PSP (desde banco o billetera) o INTRA_PSP (entre cuentas de MP). */
+  channel?: 'INTER_PSP' | 'INTRA_PSP' | 'POINT';
+  payerName?: string;
+  payerTaxId?: string;
 }
 
 const TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
@@ -100,15 +111,79 @@ export class FakeMerchantProvider implements MerchantProvider {
     const p = this.payments.get(paymentId);
     if (!p || p.ownerUserId !== account.userId)
       throw new MerchantPaymentNotFoundError('Pago inexistente');
-    return Promise.resolve({
-      id: p.id,
-      externalReference: p.externalReference,
-      status: p.status,
-      statusDetail: p.statusDetail,
-      amountCents: p.amountCents,
-      currency: p.currency,
-      approvedAt: p.approvedAt,
-    });
+    return Promise.resolve(this.view(p));
+  }
+
+  listPayments(accessToken: string, since: Date): Promise<MerchantPayment[]> {
+    const account = this.account(accessToken);
+    return Promise.resolve(
+      [...this.payments.values()]
+        .filter(
+          (p) =>
+            p.ownerUserId === account.userId &&
+            (p.createdAt ?? p.approvedAt ?? new Date(0)) >= since,
+        )
+        .map((p) => this.view(p)),
+    );
+  }
+
+  private view(p: FakeMerchantPayment): MerchantPayment {
+    const { ownerUserId: _owner, ...rest } = p;
+    void _owner;
+    return { ...rest };
+  }
+
+  /**
+   * Simula una transferencia que entra a la cuenta del comercio y devuelve el
+   * aviso firmado, como lo mandaría Mercado Pago.
+   */
+  receiveTransfer(accountUserId: string, t: FakeTransfer) {
+    const now = new Date();
+    const id = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    const channel = t.channel ?? 'INTER_PSP';
+    const payment: FakeMerchantPayment = {
+      id,
+      externalReference: null,
+      status: 'approved',
+      statusDetail: 'accredited',
+      amountCents: t.amountCents,
+      currency: 'ARS',
+      approvedAt: now,
+      createdAt: now,
+      collectorId: accountUserId,
+      operationType:
+        channel === 'POINT'
+          ? 'regular_payment'
+          : channel === 'INTRA_PSP'
+            ? 'money_transfer'
+            : 'account_fund',
+      paymentMethodId: channel === 'POINT' ? 'debvisa' : 'cvu',
+      channel,
+      operationCode:
+        channel === 'INTRA_PSP'
+          ? id
+          : (t.operationCode ?? randomBytes(12).toString('hex').toUpperCase()),
+      payer:
+        t.payerName || t.payerTaxId
+          ? {
+              name: t.payerName ?? null,
+              email: null,
+              taxId: t.payerTaxId ?? null,
+            }
+          : null,
+      ownerUserId: accountUserId,
+    };
+    this.payments.set(id, payment);
+    const body: FakeMerchantWebhookBody = {
+      id: `evt_${randomBytes(8).toString('hex')}`,
+      type: 'payment',
+      paymentId: id,
+      accountUserId,
+    };
+    return {
+      payment: this.view(payment),
+      webhook: { body, signature: this.sign(body) },
+    };
   }
 
   async refund(accessToken: string, paymentId: string) {
@@ -128,7 +203,11 @@ export class FakeMerchantProvider implements MerchantProvider {
     if (a.length !== b.length || !timingSafeEqual(a, b))
       throw new InvalidWebhookSignatureError();
     return body.type === 'payment'
-      ? { eventKey: body.id, paymentId: body.paymentId }
+      ? {
+          eventKey: body.id,
+          paymentId: body.paymentId,
+          accountUserId: body.accountUserId ?? null,
+        }
       : null;
   }
 

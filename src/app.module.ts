@@ -7,6 +7,7 @@ import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { validateEnv } from './config/env.validation';
+import { CollectionsModule } from './collections/collections.module';
 import { CustomersModule } from './customers/customers.module';
 import { DebtsModule } from './debts/debts.module';
 import { HealthController } from './health.controller';
@@ -30,6 +31,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module';
     AuthModule,
     InvitationsModule,
     CustomersModule,
+    CollectionsModule,
     DebtsModule,
     PaymentsModule,
     AdminModule,

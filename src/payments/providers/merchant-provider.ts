@@ -39,11 +39,30 @@ export interface MerchantPayment {
   amountCents: number;
   currency: string;
   approvedAt: Date | null;
+  /** Fecha de creación del pago (si no hay aprobación todavía). */
+  createdAt?: Date | null;
+  /** Cuenta que recibe el dinero. Solo es un ingreso si es la del negocio. */
+  collectorId?: string | null;
+  /** account_fund (transferencia desde banco o billetera), money_transfer (entre cuentas de MP), regular_payment… */
+  operationType?: string | null;
+  paymentMethodId?: string | null;
+  /** INTER_PSP, INTRA_PSP, POINT, QR… */
+  channel?: string | null;
+  /** Código que figura en el comprobante: COELSA para transferencias, o el N.° de operación. */
+  operationCode?: string | null;
+  /** Quién pagó, solo cuando el proveedor lo identifica (pagos entre cuentas de MP). */
+  payer?: {
+    name: string | null;
+    email: string | null;
+    taxId: string | null;
+  } | null;
 }
 
 export interface MerchantWebhook {
   eventKey: string;
   paymentId: string;
+  /** Cuenta del comercio a la que se refiere el aviso (user_id de Mercado Pago). */
+  accountUserId?: string | null;
 }
 
 export interface MerchantProvider {
@@ -56,6 +75,8 @@ export interface MerchantProvider {
     req: PreferenceRequest,
   ): Promise<{ preferenceId: string; checkoutUrl: string }>;
   getPayment(accessToken: string, paymentId: string): Promise<MerchantPayment>;
+  /** Pagos de la cuenta desde una fecha (respaldo si se pierde un aviso). */
+  listPayments(accessToken: string, since: Date): Promise<MerchantPayment[]>;
   refund(
     accessToken: string,
     paymentId: string,
