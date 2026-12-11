@@ -17,7 +17,12 @@ import { Roles } from '../tenancy/roles.decorator';
 import { Tenant, type TenantContext } from '../tenancy/tenant.decorator';
 import { TenantGuard } from '../tenancy/tenant.guard';
 import { DebtsService } from './debts.service';
-import { CancelDebtDto, CreateDebtDto, ListDebtsQuery } from './dto/debt.dto';
+import {
+  CancelDebtDto,
+  CreateDebtDto,
+  ListDebtsQuery,
+  MonthlyCloseDto,
+} from './dto/debt.dto';
 import { ConfirmImportDto, PreviewImportDto } from './import/import.dto';
 import { DebtImportService } from './import/import.service';
 
@@ -57,6 +62,18 @@ export class DebtsController {
   @Get()
   list(@Tenant() t: TenantContext, @Query() query: ListDebtsQuery) {
     return this.debts.list(t.businessId, query);
+  }
+
+  /** Cierre de mes: agrupa las deudas del mes de cada cliente en un resumen. */
+  @Roles(MemberRole.OWNER, MemberRole.ADMIN)
+  @HttpCode(200)
+  @Post('monthly-close')
+  monthlyClose(
+    @Tenant() t: TenantContext,
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: MonthlyCloseDto,
+  ) {
+    return this.debts.monthlyClose(t.businessId, user.sub, dto);
   }
 
   @Get('summary')

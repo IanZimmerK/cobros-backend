@@ -190,6 +190,8 @@ model Customer {
   paymentTermDays Int?
   // Pausa manual de recordatorios para este cliente.
   remindersPaused Boolean  @default(false)
+  // Link público de estado de cuenta (/estado/:token). Se puede regenerar.
+  statementToken  String?  @unique
   notes           String?
   createdAt       DateTime @default(now())
 
