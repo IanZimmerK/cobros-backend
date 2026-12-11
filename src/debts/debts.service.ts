@@ -9,6 +9,7 @@ import {
   candidateRange,
   pickExpectedCents,
 } from '../collections/unique-amount';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateDebtDto, ListDebtsQuery } from './dto/debt.dto';
 
@@ -28,7 +29,10 @@ export function todayIn(timezone: string, now = new Date()) {
 
 @Injectable()
 export class DebtsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async create(
     businessId: string,
@@ -211,7 +215,7 @@ export class DebtsService {
     id: string,
     reason?: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const debt = await tx.debt.findFirst({ where: { id, businessId } });
       if (!debt) throw new NotFoundException('Deuda inexistente');
       if (debt.status === 'CANCELED') return debt;
@@ -235,5 +239,7 @@ export class DebtsService {
       });
       return canceled;
     });
+    await this.notifications.cancelPendingForDebt(id, 'Se anuló la deuda');
+    return result;
   }
 }

@@ -1,5 +1,10 @@
 import { BusinessCategory } from '@prisma/client';
 import {
+  ArrayMaxSize,
+  IsArray,
+  IsInt,
+  Max,
+  Min,
   IsBoolean,
   IsEnum,
   IsOptional,
@@ -37,4 +42,31 @@ export class UpdateSettingsDto {
 
   /** Recordatorios de vencimiento a los clientes. */
   @IsOptional() @IsBoolean() remindersEnabled?: boolean;
+
+  /** Días respecto del vencimiento en que sale un recordatorio (negativo: antes). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @IsInt({ each: true })
+  @Min(-15, { each: true })
+  @Max(60, { each: true })
+  reminderOffsets?: number[];
+
+  /** Alias o CBU/CVU que se informa en los recordatorios. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @Matches(/^([a-zA-Z0-9.-]{6,20}|\d{22})$/, {
+    message: 'Alias o CBU/CVU inválido',
+  })
+  transferAlias?: string | null;
+
+  /** WhatsApp del dueño para el resumen diario y el aviso de cada pago. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(30)
+  ownerWhatsapp?: string | null;
+
+  @IsOptional() @IsBoolean() ownerDigestEnabled?: boolean;
+  @IsOptional() @IsBoolean() receiptsEnabled?: boolean;
 }
