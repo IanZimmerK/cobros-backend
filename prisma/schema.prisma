@@ -455,6 +455,8 @@ model MediaAsset {
   mimeType   String
   size       Int
   data       Bytes
+  // Privado: comprobantes de clientes. No se sirve por la URL pública.
+  private    Boolean  @default(false)
   createdAt  DateTime @default(now())
 
   @@index([businessId])

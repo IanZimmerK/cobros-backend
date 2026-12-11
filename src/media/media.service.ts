@@ -58,9 +58,11 @@ export class MediaService {
     return { id: asset.id, url: this.url(asset.id) };
   }
 
+  /** Imagen pública (logo, banner). Los comprobantes son privados y no se sirven acá. */
   async get(id: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
-    if (!asset) throw new NotFoundException('Imagen inexistente');
+    if (!asset || asset.private)
+      throw new NotFoundException('Imagen inexistente');
     return asset;
   }
 
