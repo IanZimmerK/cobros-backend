@@ -122,6 +122,17 @@ model Business {
   emailNotificationsEnabled Boolean @default(true)
   remindersEnabled          Boolean @default(true)
 
+  // Cobranza
+  // Días respecto del vencimiento en que sale un recordatorio (negativo: antes).
+  reminderOffsets    Int[]   @default([-3, 0, 3, 7])
+  // Alias o CBU/CVU que se informa en los recordatorios.
+  transferAlias      String?
+  // WhatsApp del dueño para el resumen diario y el aviso de cada pago.
+  ownerWhatsapp      String?
+  ownerDigestEnabled Boolean @default(true)
+  // Recibo por WhatsApp al cliente cuando se imputa su pago.
+  receiptsEnabled    Boolean @default(true)
+
   members           Membership[]
   invitations       Invitation[]
   customers         Customer[]
@@ -393,6 +404,9 @@ model Notification {
   subject           String?
   body              String
   customerId        String?
+  // Deuda o pago al que se refiere (recordatorios y recibos).
+  debtId            String?
+  paymentId         String?
   dedupeKey         String              @unique
   status            NotificationStatus  @default(QUEUED)
   attempts          Int                 @default(0)
@@ -406,6 +420,7 @@ model Notification {
 
   @@index([status, scheduledFor])
   @@index([businessId, createdAt])
+  @@index([debtId])
 }
 
 enum LeadStatus {
