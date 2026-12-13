@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import type { MerchantPayment } from '../payments/providers/merchant-provider';
 import { PrismaService } from '../prisma/prisma.service';
+import { RemindersService } from '../reminders/reminders.service';
 import { debtStatusFor } from './debt-status';
 import { balanceOf, exactMatch, looksLikeSale, suggest } from './match';
 import { normalizeOperationCode } from './operation-code';
@@ -39,7 +40,10 @@ export interface AllocationInput {
 export class ReconciliationService {
   private readonly logger = new Logger(ReconciliationService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reminders: RemindersService,
+  ) {}
 
   /** Registra un pago leído del proveedor. Devuelve true si es un ingreso nuevo de la cuenta. */
   async recordProviderPayment(
@@ -168,7 +172,7 @@ export class ReconciliationService {
       throw new BadRequestException('Elegí al menos una deuda');
     if (new Set(items.map((i) => i.debtId)).size !== items.length)
       throw new BadRequestException('Hay deudas repetidas');
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const payment = await this.lockPayment(tx, businessId, paymentId);
       const debtIds = items.map((i) => i.debtId);
       await tx.$queryRaw`SELECT id FROM "Debt" WHERE id IN (${Prisma.join(debtIds)}) FOR UPDATE`;
@@ -248,6 +252,13 @@ export class ReconciliationService {
         });
       return updated;
     });
+    // Recibo y aviso al dueño: si fallan, la imputación ya quedó hecha.
+    await this.reminders
+      .afterAllocation(paymentId)
+      .catch((e: Error) =>
+        this.logger.warn(`Avisos del pago ${paymentId} fallaron: ${e.message}`),
+      );
+    return updated;
   }
 
   /** Deshace una imputación: la deuda vuelve a tener saldo y el pago, disponible. */
