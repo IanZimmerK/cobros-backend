@@ -24,7 +24,13 @@ export function configureApp(app: NestExpressApplication) {
     );
   app.use(helmet());
   // Alcanza para subir imágenes (hasta 2 MB en base64); el resto de los DTOs acota cada campo.
-  app.useBodyParser('json', { limit: '3mb' });
+  app.useBodyParser('json', {
+    limit: '3mb',
+    // El cuerpo crudo se guarda para validar firmas de avisos (WhatsApp).
+    verify: (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      req.rawBody = buf;
+    },
+  });
   app.useBodyParser('urlencoded', { limit: '100kb', extended: false });
   // FRONTEND_URL admite varios orígenes separados por coma (p. ej. dominio propio y preview).
   const origins = (process.env.FRONTEND_URL ?? 'http://localhost:3000')

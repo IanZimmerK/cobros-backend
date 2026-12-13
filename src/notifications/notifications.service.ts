@@ -29,6 +29,53 @@ export class NotificationsService {
     @Inject(WHATSAPP_SENDER) private readonly whatsapp: WhatsAppSender,
   ) {}
 
+  /**
+   * Encola un aviso. Si ya existe uno con el mismo dedupeKey no hace nada
+   * (así un recordatorio o un recibo nunca sale dos veces).
+   */
+  async enqueue(data: {
+    businessId: string;
+    channel: 'EMAIL' | 'WHATSAPP';
+    template: string;
+    recipient: string | null;
+    body: string;
+    /** Parámetros de la plantilla de WhatsApp o asunto del email. */
+    params?: string[];
+    subject?: string;
+    dedupeKey: string;
+    customerId?: string | null;
+    debtId?: string | null;
+    paymentId?: string | null;
+    scheduledFor?: Date;
+  }): Promise<boolean> {
+    const { params, ...rest } = data;
+    const { count } = await this.prisma.notification.createMany({
+      data: [
+        {
+          ...rest,
+          subject: params ? JSON.stringify(params) : data.subject,
+          // Sin destinatario queda registrado como no enviado, para que se vea en el historial.
+          status: data.recipient ? 'QUEUED' : 'SKIPPED',
+          lastError: data.recipient ? null : 'Sin teléfono o email',
+        },
+      ],
+      skipDuplicates: true,
+    });
+    return count > 0;
+  }
+
+  /** Corta los recordatorios pendientes de una deuda (se pagó, se anuló o se pausó). */
+  cancelPendingForDebt(debtId: string, reason: string) {
+    return this.prisma.notification.updateMany({
+      where: {
+        debtId,
+        status: 'QUEUED',
+        template: { in: ['recordatorio_vencimiento', 'saldo_vencido'] },
+      },
+      data: { status: 'SKIPPED', lastError: reason },
+    });
+  }
+
   list(businessId: string, status?: NotificationStatus) {
     return this.prisma.notification.findMany({
       where: { businessId, ...(status && { status }) },
@@ -67,6 +114,11 @@ export class NotificationsService {
         data: { status: 'SENDING', attempts: { increment: 1 } },
       });
       if (!count) continue; // lo tomó otro worker
+      const stale = await this.staleReason(n);
+      if (stale) {
+        await this.finish(n.id, 'SKIPPED', { lastError: stale });
+        continue;
+      }
       try {
         const { messageId } =
           n.channel === 'EMAIL'
@@ -103,6 +155,28 @@ export class NotificationsService {
       }
     }
     return sent;
+  }
+
+  /** Un recordatorio no sale si la deuda ya se pagó o se anuló, o si el cliente pausó los avisos. */
+  private async staleReason(n: {
+    debtId: string | null;
+    customerId: string | null;
+    template: string;
+  }) {
+    if (
+      !n.debtId ||
+      !['recordatorio_vencimiento', 'saldo_vencido'].includes(n.template)
+    )
+      return null;
+    const debt = await this.prisma.debt.findUnique({
+      where: { id: n.debtId },
+      select: { status: true, customer: { select: { remindersPaused: true } } },
+    });
+    if (!debt || debt.status === 'PAID' || debt.status === 'CANCELED')
+      return 'La deuda ya no está abierta';
+    if (debt.customer.remindersPaused)
+      return 'Recordatorios pausados para este cliente';
+    return null;
   }
 
   private finish(

@@ -14,6 +14,8 @@ export interface MercadoPagoNotification {
   type: string;
   /** Identificador de la notificación para descartar duplicados. */
   eventKey: string;
+  /** user_id de la cuenta del comercio (no va firmado: solo sirve para elegir el token). */
+  userId: string | null;
 }
 
 const asString = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -32,6 +34,7 @@ export function verifyMercadoPagoNotification(
     id?: string | number;
     type?: string;
     action?: string;
+    user_id?: string | number;
     data?: { id?: string | number };
   };
   const rawId = asString(req.query['data.id']) || String(body.data?.id ?? '');
@@ -69,5 +72,9 @@ export function verifyMercadoPagoNotification(
     eventKey: body.id
       ? String(body.id)
       : `${type}:${dataId}:${body.action ?? ''}:${ts}`,
+    userId:
+      body.user_id !== undefined
+        ? String(body.user_id)
+        : asString(req.query.user_id) || null,
   };
 }
