@@ -16,8 +16,10 @@ const digitsOnly = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.replace(/\D/g, '') : value;
 
 export class CreateCustomerDto {
+  /** Nombre o razón social. */
   @IsString() @MinLength(1) firstName!: string;
-  @IsString() @MinLength(1) lastName!: string;
+  /** Contacto o apellido (opcional para comercios). */
+  @IsOptional() @IsString() lastName?: string;
   @IsOptional() @IsEmail() email?: string;
   /** WhatsApp del cliente: a este número salen los recordatorios. */
   @IsOptional() @IsString() phone?: string;

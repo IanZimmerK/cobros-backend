@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -29,12 +30,28 @@ export class CreateDebtDto {
 
 export class ListDebtsQuery {
   @IsOptional() @IsEnum(DebtStatus) status?: DebtStatus;
+  /** Solo abiertas o con pago parcial. */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  open?: boolean;
   @IsOptional() @IsUUID() customerId?: string;
   /** Solo vencidas (abiertas o parciales con vencimiento pasado). */
   @IsOptional()
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   overdue?: boolean;
+}
+
+export class MonthlyCloseDto {
+  /** Mes a cerrar, "YYYY-MM". */
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) period!: string;
+  /** Vencimiento del resumen (YYYY-MM-DD). */
+  @IsISO8601({ strict: true }) dueDate!: string;
+  /** Solo estos clientes; vacío: todos los que tengan deudas del mes. */
+  @IsOptional() @IsUUID('4', { each: true }) customerIds?: string[];
+  /** true: solo muestra qué se agruparía, sin guardar. */
+  @IsOptional() @IsBoolean() dryRun?: boolean;
 }
 
 export class CancelDebtDto {

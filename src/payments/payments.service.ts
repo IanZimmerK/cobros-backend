@@ -8,6 +8,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, WebhookEvent } from '@prisma/client';
 import type { WebhookRequest } from '../billing/providers/billing-provider';
+import { ReconciliationService } from '../collections/reconciliation.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConnectionsService } from './connections.service';
 import {
@@ -18,14 +19,17 @@ import {
 } from './providers/merchant-provider';
 
 const MAX_WEBHOOK_ATTEMPTS = 5;
+/** Ventana de la consulta de respaldo: pagos de las últimas 48 h. */
+const SYNC_WINDOW_MS = 48 * 60 * 60 * 1000;
 
 export type PaymentWebhookResult = 'processed' | 'duplicate' | 'ignored';
 
 /**
- * Recibe los avisos de pagos de la cuenta de Mercado Pago de cada negocio.
- * Guarda cada aviso una sola vez, reintenta los fallidos y consulta el pago con
- * el token de ESE negocio. La imputación contra deudas (motor de conciliación)
- * se suma en la semana 3 del plan de la Etapa 1.
+ * Lee los pagos que entran a la cuenta de Mercado Pago de cada negocio:
+ * - por aviso (webhook): se guarda una sola vez, se reintenta si falla y el pago
+ *   se consulta con el token de ESE negocio;
+ * - por consulta de respaldo cada 15 minutos, por si se pierde un aviso.
+ * Cada ingreso pasa a la conciliación (imputación contra deudas).
  */
 @Injectable()
 export class PaymentsService {
@@ -35,6 +39,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly connections: ConnectionsService,
     @Inject(MERCHANT_PROVIDER) private readonly provider: MerchantProvider,
+    private readonly reconciliation: ReconciliationService,
   ) {}
 
   private get webhookProvider() {
@@ -49,6 +54,19 @@ export class PaymentsService {
     if (providerName !== this.provider.name) throw new NotFoundException();
     const parsed = this.provider.parseWebhook(req); // lanza si la firma es inválida
     if (!parsed) return 'ignored';
+    // Los avisos de la aplicación traen el user_id de la cuenta; los de una
+    // preferencia, el negocio en la URL.
+    if (!businessId && parsed.accountUserId) {
+      const conn = await this.prisma.merchantPaymentConnection.findFirst({
+        where: {
+          provider: this.provider.name,
+          providerUserId: parsed.accountUserId,
+        },
+        select: { businessId: true },
+      });
+      businessId = conn?.businessId;
+      if (!businessId) return 'ignored';
+    }
     if (!businessId) throw new BadRequestException('Falta el negocio');
 
     let event: WebhookEvent;
@@ -131,14 +149,15 @@ export class PaymentsService {
   /**
    * Consulta el pago en el proveedor con el token de ESE negocio: así solo se
    * acepta un pago que efectivamente entró en la cuenta de ese comercio.
-   * Pendiente: guardar el movimiento e imputarlo contra las deudas abiertas.
    */
   async reconcile(
     businessId: string,
     providerPaymentId: string,
   ): Promise<boolean> {
+    const accountUserId = await this.accountUserId(businessId);
+    let payment;
     try {
-      await this.provider.getPayment(
+      payment = await this.provider.getPayment(
         await this.connections.accessToken(businessId),
         providerPaymentId,
       );
@@ -150,6 +169,60 @@ export class PaymentsService {
       throw e;
     }
     await this.connections.touch(businessId);
-    return false;
+    return this.reconciliation.recordProviderPayment(
+      businessId,
+      accountUserId,
+      payment,
+    );
+  }
+
+  /** Trae los pagos recientes de la cuenta (respaldo de los avisos). Devuelve cuántos ingresos nuevos registró. */
+  async syncRecent(businessId: string): Promise<number> {
+    const accountUserId = await this.accountUserId(businessId);
+    let payments;
+    try {
+      payments = await this.provider.listPayments(
+        await this.connections.accessToken(businessId),
+        new Date(Date.now() - SYNC_WINDOW_MS),
+      );
+    } catch (e) {
+      if (e instanceof MerchantAuthError)
+        await this.connections.markAuthError(businessId, e.message);
+      throw e;
+    }
+    let created = 0;
+    // Del más viejo al más nuevo: si dos pagos compiten por una deuda, gana el primero.
+    for (const p of payments.reverse())
+      if (
+        await this.reconciliation.recordProviderPayment(
+          businessId,
+          accountUserId,
+          p,
+        )
+      )
+        created++;
+    return created;
+  }
+
+  @Cron('0 */15 * * * *')
+  async syncAll() {
+    const conns = await this.prisma.merchantPaymentConnection.findMany({
+      where: { status: 'CONNECTED', provider: this.provider.name },
+      select: { businessId: true },
+    });
+    for (const c of conns)
+      await this.syncRecent(c.businessId).catch((e: Error) =>
+        this.logger.warn(
+          `Consulta de pagos de ${c.businessId} falló: ${e.message}`,
+        ),
+      );
+  }
+
+  private async accountUserId(businessId: string) {
+    const conn = await this.prisma.merchantPaymentConnection.findUnique({
+      where: { businessId },
+      select: { providerUserId: true },
+    });
+    return conn?.providerUserId ?? null;
   }
 }

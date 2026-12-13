@@ -14,6 +14,9 @@ Object.assign(process.env, {
   API_PUBLIC_URL: `http://127.0.0.1:${E2E_PORT}/api`,
   BILLING_PROVIDER: 'fake',
   PAYMENTS_PROVIDER: 'fake',
+  RECEIPTS_AI_PROVIDER: 'fake',
+  WHATSAPP_APP_SECRET: 'e2e-whatsapp-secret',
+  WHATSAPP_VERIFY_TOKEN: 'e2e-verify',
   // La suite crea decenas de negocios desde la misma IP; el login mantiene su límite.
   AUTH_REGISTER_LIMIT: '1000',
 });

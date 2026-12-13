@@ -24,7 +24,7 @@ export class CustomersService {
           ),
         }),
       },
-      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
       take: 50,
     });
   }
@@ -41,7 +41,9 @@ export class CustomersService {
   async create(businessId: string, dto: CreateCustomerDto) {
     const email = dto.email?.toLowerCase();
     await this.assertEmailFree(businessId, email);
-    return this.prisma.customer.create({ data: { ...dto, email, businessId } });
+    return this.prisma.customer.create({
+      data: { ...dto, lastName: dto.lastName ?? '', email, businessId },
+    });
   }
 
   async update(businessId: string, id: string, dto: UpdateCustomerDto) {

@@ -33,7 +33,7 @@ describe('DebtsService.create', () => {
         create: jest.fn(({ data }) => Promise.resolve({ id: 'd1', ...data })),
       },
     };
-    service = new DebtsService(prisma as never);
+    service = new DebtsService(prisma as never, {} as never);
   });
 
   const dto = {

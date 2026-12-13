@@ -93,6 +93,22 @@ describe('Deudas y monto único', () => {
     ]);
   });
 
+  it('el resumen suma el saldo abierto y el vencido', async () => {
+    const res = await http()
+      .get(`${a.base}/debts/summary`)
+      .set(a.auth)
+      .expect(200);
+    const open = await db.debt.findMany({
+      where: { businessId: a.id, status: { in: ['OPEN', 'PARTIAL'] } },
+    });
+    expect(res.body.openCount).toBe(open.length);
+    expect(res.body.openCents).toBe(
+      open.reduce((acc, d) => acc + d.expectedCents - d.paidCents, 0),
+    );
+    expect(res.body.overdueCount).toBe(1);
+    expect(res.body.overdueCents).toBe(10_001);
+  });
+
   it('no deja cargar deudas a clientes de otro negocio', async () => {
     const b = await createBusiness(http);
     await create(
