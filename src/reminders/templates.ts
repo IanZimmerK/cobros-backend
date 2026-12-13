@@ -17,6 +17,8 @@ export const TEMPLATES = {
   aviso_pago_duenio: 'Entró un pago de {{1}} por ${{2}}. Se imputó a: {{3}}.',
   resumen_diario_duenio:
     'Resumen de hoy: vencen {{1}} deudas por ${{2}}. Hay {{3}} deudas vencidas por ${{4}}. Ingresos por revisar: {{5}}.',
+  alerta_comprobante:
+    'Atención: el comprobante que mandó {{1}} por ${{2}} {{3}}. Revisalo en el panel antes de entregar mercadería.',
 } as const;
 
 export type TemplateName = keyof typeof TEMPLATES;
@@ -125,5 +127,22 @@ export function ownerDigestMessage(i: {
     String(i.overdueCount),
     money(i.overdueCents),
     String(i.pendingPayments),
+  ]);
+}
+
+export function receiptAlertMessage(i: {
+  customerName: string;
+  amountCents: number | null;
+  problem: 'fake' | 'reused' | 'amount';
+}): Message {
+  const what = {
+    fake: 'no coincide con ningún pago de tu cuenta',
+    reused: 'corresponde a un pago que ya se había usado con otro comprobante',
+    amount: 'tiene un importe distinto al del pago real',
+  }[i.problem];
+  return render('alerta_comprobante', [
+    i.customerName,
+    i.amountCents === null ? '-' : money(i.amountCents),
+    what,
   ]);
 }

@@ -149,6 +149,106 @@ export class DebtsService {
     });
   }
 
+  /**
+   * Cierre de mes (RF-07): por cada cliente, las deudas del mes sin pagos se
+   * agrupan en una sola deuda "Resumen de <mes>" con monto único; las
+   * originales quedan anuladas con referencia al resumen. Las que tienen pagos
+   * parciales no se tocan.
+   */
+  async monthlyClose(
+    businessId: string,
+    userId: string,
+    input: {
+      period: string;
+      dueDate: string;
+      customerIds?: string[];
+      dryRun?: boolean;
+    },
+  ) {
+    const [y, m] = input.period.split('-').map(Number);
+    const from = new Date(Date.UTC(y, m - 1, 1));
+    const to = new Date(Date.UTC(y, m, 1));
+    const debts = await this.prisma.debt.findMany({
+      where: {
+        businessId,
+        status: 'OPEN',
+        paidCents: 0,
+        source: { not: 'MONTHLY_CLOSE' },
+        issuedAt: { gte: from, lt: to },
+        ...(input.customerIds?.length && {
+          customerId: { in: input.customerIds },
+        }),
+      },
+      orderBy: { issuedAt: 'asc' },
+      include: { customer: { select: { id: true, firstName: true } } },
+    });
+    const groups = new Map<string, typeof debts>();
+    for (const d of debts)
+      groups.set(d.customerId, [...(groups.get(d.customerId) ?? []), d]);
+    const monthName = from.toLocaleDateString('es-AR', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+    const results: {
+      customerId: string;
+      customerName: string;
+      debts: number;
+      amountCents: number;
+      debtId?: string;
+    }[] = [];
+    for (const [customerId, list] of groups) {
+      if (list.length < 2) continue; // una sola deuda no necesita resumen
+      const amountCents = list.reduce((a, d) => a + d.amountCents, 0);
+      const row = {
+        customerId,
+        customerName: list[0].customer.firstName,
+        debts: list.length,
+        amountCents,
+      };
+      if (input.dryRun) {
+        results.push(row);
+        continue;
+      }
+      const summary = await this.create(
+        businessId,
+        userId,
+        {
+          customerId,
+          concept: `Resumen de ${monthName} (${list.length} comprobantes)`,
+          amountCents,
+          issuedAt:
+            to.toISOString().slice(0, 10) > input.dueDate
+              ? input.dueDate
+              : new Date(to.getTime() - 86_400_000).toISOString().slice(0, 10),
+          dueDate: input.dueDate,
+          notes: list
+            .map(
+              (d) =>
+                `${d.issuedAt.toISOString().slice(0, 10)} · ${d.concept} · $${(d.amountCents / 100).toFixed(2)}`,
+            )
+            .join('\n')
+            .slice(0, 1000),
+        },
+        { source: 'MONTHLY_CLOSE' },
+      );
+      await this.prisma.debt.update({
+        where: { id: summary.id },
+        data: { period: input.period },
+      });
+      for (const d of list)
+        await this.cancel(
+          businessId,
+          userId,
+          d.id,
+          `Incluida en el resumen ${summary.id}`,
+        );
+      results.push({ ...row, debtId: summary.id });
+    }
+    return { period: input.period, customers: results.length, results };
+  }
+
   /** Totales para el panel: lo que se debe y lo vencido, en centavos y cantidad. */
   async summary(businessId: string) {
     const business = await this.prisma.business.findUniqueOrThrow({
