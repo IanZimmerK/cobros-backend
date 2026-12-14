@@ -71,6 +71,27 @@ export class SmtpEmailSender implements EmailSender {
 }
 
 /**
+ * Arma un error legible con el código y el detalle que devuelve Meta, p. ej.
+ * "WhatsApp respondió 400 (#132001): Template name does not exist…".
+ */
+export async function metaError(res: Response) {
+  const body = (await res.json().catch(() => null)) as {
+    error?: {
+      code?: number;
+      message?: string;
+      error_data?: { details?: string };
+    };
+  } | null;
+  const e = body?.error;
+  if (!e) return `WhatsApp respondió ${res.status}`;
+  const detail = e.error_data?.details ?? e.message ?? '';
+  return `WhatsApp respondió ${res.status}${e.code ? ` (#${e.code})` : ''}: ${detail}`.slice(
+    0,
+    300,
+  );
+}
+
+/**
  * WhatsApp Business Platform (Cloud API). Validar en la cuenta de Meta la
  * plantilla aprobada, el idioma y los parámetros antes de producción.
  */
@@ -83,7 +104,7 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
 
   async send(msg: WhatsAppMessage) {
     const res = await fetch(
-      `https://graph.facebook.com/v20.0/${this.phoneNumberId}/messages`,
+      `https://graph.facebook.com/v23.0/${this.phoneNumberId}/messages`,
       {
         method: 'POST',
         headers: {
@@ -107,7 +128,7 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
         }),
       },
     );
-    if (!res.ok) throw new Error(`WhatsApp respondió ${res.status}`);
+    if (!res.ok) throw new Error(await metaError(res));
     const body = (await res.json()) as { messages?: { id: string }[] };
     return { messageId: body.messages?.[0]?.id ?? 'sin-id' };
   }
