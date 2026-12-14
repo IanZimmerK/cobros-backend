@@ -23,11 +23,11 @@ enum MemberRole {
 }
 
 enum BusinessCategory {
-  BARBERSHOP
-  BEAUTY
-  HEALTH
-  STUDIO
-  SPORTS
+  DISTRIBUTOR
+  WHOLESALE
+  MANUFACTURER
+  RETAIL
+  SERVICES
   OTHER
 }
 
