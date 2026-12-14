@@ -95,7 +95,7 @@ export function mapMpPayment(p: MpPayment): MerchantPayment {
 }
 
 /**
- * Mercado Pago con OAuth (Authorization Code) de la aplicación TURNIX
+ * Mercado Pago con OAuth (Authorization Code) de la aplicación Saldix
  * (MP_APP_CLIENT_ID / MP_APP_CLIENT_SECRET) y Checkout Pro con el token de cada
  * negocio. Validar en sandbox antes de producción (punto 12 del plan maestro).
  */

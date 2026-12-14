@@ -139,7 +139,7 @@ export class BillingService {
     const frontend = frontendUrl(this.config);
     const created = await this.provider.createCheckout({
       checkoutId: checkout.id,
-      reason: `TURNIX ${plan.name} · ${business.name}`,
+      reason: `Saldix ${plan.name} · ${business.name}`,
       payerEmail: actor.email,
       amountCents,
       currency: business.currency,

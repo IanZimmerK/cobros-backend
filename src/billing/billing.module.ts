@@ -11,7 +11,7 @@ import { FakeBillingProvider } from './providers/fake.provider';
 import { MercadoPagoBillingProvider } from './providers/mercadopago.provider';
 
 /**
- * BILLING_PROVIDER=mercadopago usa la cuenta cobradora de TURNIX
+ * BILLING_PROVIDER=mercadopago usa la cuenta cobradora de Saldix
  * (MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET). BILLING_PROVIDER=fake (por defecto fuera
  * de producción) usa el simulador local.
  */

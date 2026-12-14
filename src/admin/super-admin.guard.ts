@@ -8,7 +8,7 @@ import type { AuthedRequest } from '../common/authed-request';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
- * Panel central de TURNIX. Va después de JwtAuthGuard y vuelve a leer el rol en
+ * Panel central de Saldix. Va después de JwtAuthGuard y vuelve a leer el rol en
  * la base: quitarle el rol a alguien corta el acceso aunque su token siga vigente.
  */
 @Injectable()
@@ -24,7 +24,7 @@ export class SuperAdminGuard implements CanActivate {
         select: { platformRole: true },
       }));
     if (found?.platformRole !== 'SUPER_ADMIN')
-      throw new ForbiddenException('Solo para el equipo de TURNIX');
+      throw new ForbiddenException('Solo para el equipo de Saldix');
     return true;
   }
 }

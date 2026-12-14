@@ -1,8 +1,8 @@
 import { BillingCycle } from '@prisma/client';
 
 /**
- * Proveedor de cobro recurrente de la suscripción TURNIX. Cobra en la cuenta de
- * TURNIX, nunca en la de los comercios (flujo A del plan maestro).
+ * Proveedor de cobro recurrente de la suscripción Saldix. Cobra en la cuenta de
+ * Saldix, nunca en la de los comercios (flujo A del plan maestro).
  * Todo lo que llega por webhook se vuelve a consultar con getSubscription/getPayment:
  * el contenido de la notificación nunca se toma como verdad.
  */

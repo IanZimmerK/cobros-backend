@@ -37,7 +37,7 @@ interface MpAuthorizedPayment {
 
 /**
  * Suscripciones de Mercado Pago ("preapproval" sin plan asociado) con la cuenta
- * cobradora de TURNIX. Antes de producción validar en sandbox el producto
+ * cobradora de Saldix. Antes de producción validar en sandbox el producto
  * habilitado para la cuenta y los estados reales de authorized_payments.
  */
 export class MercadoPagoBillingProvider implements BillingProvider {
