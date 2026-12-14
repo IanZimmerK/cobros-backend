@@ -14,9 +14,10 @@ export const TEMPLATES = {
     'Hola {{1}}, tu saldo con {{2}} por ${{3}} venció hace {{4}} días. Podés transferir ese monto exacto al alias {{5}}. Si ya pagaste, ignorá este mensaje.',
   recibo_pago:
     'Hola {{1}}, {{2}} recibió tu pago de ${{3}}. Tu saldo pendiente es ${{4}}. Gracias.',
-  aviso_pago_duenio: 'Entró un pago de {{1}} por ${{2}}. Se imputó a: {{3}}.',
+  aviso_pago_duenio:
+    'Entró un pago de {{1}} por ${{2}}. Se imputó a: {{3}}. Podés ver el detalle en el panel.',
   resumen_diario_duenio:
-    'Resumen de hoy: vencen {{1}} deudas por ${{2}}. Hay {{3}} deudas vencidas por ${{4}}. Ingresos por revisar: {{5}}.',
+    'Resumen de hoy: vencen {{1}} deudas por ${{2}}. Hay {{3}} deudas vencidas por ${{4}}. Ingresos por revisar: {{5}}. Podés ver el detalle en el panel.',
   alerta_comprobante:
     'Atención: el comprobante que mandó {{1}} por ${{2}} {{3}}. Revisalo en el panel antes de entregar mercadería.',
 } as const;
