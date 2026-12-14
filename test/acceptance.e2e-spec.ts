@@ -74,14 +74,23 @@ describe('Criterios de aceptación de la base', () => {
       starter = await createBusiness(http, 'starter');
     });
 
-    it('Starter no puede conectar Mercado Pago', async () => {
-      expect(
-        (
-          await http()
-            .post(`${starter.base}/integrations/mercadopago/connect`)
-            .set(starter.auth)
-        ).status,
-      ).toBe(403);
+    it('Starter prueba Mercado Pago en la prueba gratis, pero no después', async () => {
+      const connect = () =>
+        http()
+          .post(`${starter.base}/integrations/mercadopago/connect`)
+          .set(starter.auth);
+      expect((await connect()).status).not.toBe(403);
+      const sub = await db.businessSubscription.update({
+        where: { businessId: starter.id },
+        data: { status: 'active' },
+      });
+      const after = await connect();
+      expect(after.status).toBe(403);
+      expect(after.body.message).toContain('no incluye esta función');
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { status: 'trialing' },
+      });
     });
 
     it('subir de plan con un plan pago requiere el pago confirmado', async () => {

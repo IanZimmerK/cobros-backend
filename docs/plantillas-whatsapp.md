@@ -20,7 +20,7 @@ El resumen diario al dueño ya no va por WhatsApp sino por email (Meta lo clasif
 
 ## Tope mensual
 
-Cada plan tiene un tope de mensajes de WhatsApp por mes (`SubscriptionPlan.whatsappMonthlyLimit`, null = sin tope): Starter 300 y Pro 600 si contratan el adicional, Business 1500, Enterprise sin tope. Durante la prueba gratis, un plan sin WhatsApp tiene 50. Al llegar al tope los envíos quedan como "No enviado" con el motivo, y se ve el uso en "Mi plan".
+Cada plan tiene un tope de mensajes de WhatsApp por mes (`SubscriptionPlan.whatsappMonthlyLimit`, null = sin tope): Starter 300 y Pro 600 si contratan el adicional, Business 1500, Enterprise sin tope. Durante la prueba gratis (14 días) todos los planes tienen todas las funciones y un cupo de 100 WhatsApp para toda la prueba. Al llegar al tope los envíos quedan como "No enviado" con el motivo, y se ve el uso en "Mi plan".
 
 ## Variables de entorno
 

@@ -215,7 +215,11 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
         .get(`${a.base}/subscription`)
         .set(a.auth)
         .expect(200);
-      expect(summary.body.whatsappUsage).toEqual({ used: sent, limit: sent });
+      expect(summary.body.whatsappUsage).toEqual({
+        used: sent,
+        limit: sent,
+        trial: false,
+      });
       await db.businessSubscription.update({
         where: { id: sub.id },
         data: { planId: sub.planId, status: sub.status },
@@ -236,6 +240,33 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       const n = await remindAndProcess('Sin WhatsApp', '3624777777');
       expect(n.status).toBe('SKIPPED');
       expect(n.lastError).toContain('no incluye WhatsApp');
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: sub.planId, status: sub.status },
+      });
+    });
+
+    it('en la prueba gratis, cualquier plan manda WhatsApp hasta el cupo de la prueba', async () => {
+      const sub = await db.businessSubscription.findUniqueOrThrow({
+        where: { businessId: a.id },
+      });
+      const starter = await db.subscriptionPlan.findUniqueOrThrow({
+        where: { code: 'starter' },
+      });
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: starter.id, status: 'trialing', whatsappAddon: false },
+      });
+      const n = await remindAndProcess('En prueba', '3624888888');
+      expect(n.status).toBe('SENT');
+      const summary = await http()
+        .get(`${a.base}/subscription`)
+        .set(a.auth)
+        .expect(200);
+      expect(summary.body.whatsappUsage).toMatchObject({
+        limit: 100,
+        trial: true,
+      });
       await db.businessSubscription.update({
         where: { id: sub.id },
         data: { planId: sub.planId, status: sub.status },

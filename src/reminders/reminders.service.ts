@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { hasFeature } from '../billing/pricing';
 import { frontendUrl } from '../config/frontend-url';
 import { todayIn } from '../debts/debts.service';
 import { toWhatsAppNumber } from '../notifications/templates';
@@ -69,11 +70,13 @@ export class RemindersService {
     const business = await this.prisma.business.findUniqueOrThrow({
       where: { id: businessId },
       include: {
-        subscription: { include: { plan: { select: { features: true } } } },
+        subscription: {
+          select: { status: true, plan: { select: { features: true } } },
+        },
       },
     });
     if (!business.remindersEnabled) return 0;
-    if (!business.subscription?.plan.features.includes('reminders')) return 0;
+    if (!hasFeature(business.subscription, 'reminders')) return 0;
     const offsets = business.reminderOffsets.length
       ? business.reminderOffsets
       : [-3, 0, 3, 7];
