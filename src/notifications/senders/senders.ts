@@ -70,25 +70,41 @@ export class SmtpEmailSender implements EmailSender {
   }
 }
 
+interface MetaErrorBody {
+  error?: {
+    code?: number;
+    message?: string;
+    error_data?: { details?: string };
+  };
+}
+
 /**
  * Arma un error legible con el código y el detalle que devuelve Meta, p. ej.
  * "WhatsApp respondió 400 (#132001): Template name does not exist…".
  */
-export async function metaError(res: Response) {
-  const body = (await res.json().catch(() => null)) as {
-    error?: {
-      code?: number;
-      message?: string;
-      error_data?: { details?: string };
-    };
-  } | null;
+export function describeMetaError(status: number, body: MetaErrorBody | null) {
   const e = body?.error;
-  if (!e) return `WhatsApp respondió ${res.status}`;
+  if (!e) return `WhatsApp respondió ${status}`;
   const detail = e.error_data?.details ?? e.message ?? '';
-  return `WhatsApp respondió ${res.status}${e.code ? ` (#${e.code})` : ''}: ${detail}`.slice(
-    0,
-    300,
-  );
+  const code = e.code ? ` (#${e.code})` : '';
+  return `WhatsApp respondió ${status}${code}: ${detail}`.slice(0, 300);
+}
+
+export async function metaError(res: Response) {
+  const body = (await res.json().catch(() => null)) as MetaErrorBody | null;
+  return describeMetaError(res.status, body);
+}
+
+/** Meta: el destinatario no está en la lista del número de prueba. */
+const NOT_ALLOWED_RECIPIENT = 131030;
+
+/**
+ * Celular argentino sin el 9 (549 + 10 dígitos → 54 + 10 dígitos). La lista de
+ * destinatarios del número de prueba de Meta guarda los celulares argentinos
+ * así, y compara el texto tal cual.
+ */
+export function withoutArgentineNine(to: string) {
+  return /^549\d{10}$/.test(to) ? `54${to.slice(3)}` : null;
 }
 
 /**
@@ -103,8 +119,19 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
   ) {}
 
   async send(msg: WhatsAppMessage) {
+    let result = await this.post(msg.to, msg);
+    const alt = withoutArgentineNine(msg.to);
+    if (!result.ok && result.body?.error?.code === NOT_ALLOWED_RECIPIENT && alt)
+      result = await this.post(alt, msg);
+    if (!result.ok)
+      throw new Error(describeMetaError(result.status, result.body));
+    const body = result.body;
+    return { messageId: body?.messages?.[0]?.id ?? 'sin-id' };
+  }
+
+  private async post(to: string, msg: WhatsAppMessage) {
     const res = await fetch(
-      `https://graph.facebook.com/v23.0/${this.phoneNumberId}/messages`,
+      `https://graph.facebook.com/v25.0/${this.phoneNumberId}/messages`,
       {
         method: 'POST',
         headers: {
@@ -113,7 +140,7 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
         },
         body: JSON.stringify({
           messaging_product: 'whatsapp',
-          to: msg.to,
+          to,
           type: 'template',
           template: {
             name: msg.template,
@@ -128,8 +155,8 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
         }),
       },
     );
-    if (!res.ok) throw new Error(await metaError(res));
-    const body = (await res.json()) as { messages?: { id: string }[] };
-    return { messageId: body.messages?.[0]?.id ?? 'sin-id' };
+    const body = (await res.json().catch(() => null)) as
+      (MetaErrorBody & { messages?: { id: string }[] }) | null;
+    return { ok: res.ok, status: res.status, body };
   }
 }
