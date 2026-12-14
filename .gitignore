@@ -7,3 +7,5 @@ coverage/
 *.md
 .DS_Store
 *.log
+!README.md
+!docs/*.md
