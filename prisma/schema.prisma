@@ -259,6 +259,8 @@ model SubscriptionPlan {
   isCustom                Boolean  @default(false)
   /// Precio mensual del adicional de WhatsApp para planes que no lo incluyen (null = no se ofrece).
   whatsappAddonPriceCents Int?
+  /// Tope de mensajes de WhatsApp por mes calendario (null = sin tope).
+  whatsappMonthlyLimit    Int?
 
   subscriptions BusinessSubscription[]
   scheduledFor  BusinessSubscription[] @relation("ScheduledPlan")

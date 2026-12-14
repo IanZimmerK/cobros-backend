@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { chargeAmount, hasWhatsApp } from '../billing/pricing';
+import { whatsappQuota } from '../notifications/whatsapp-quota';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma, SubscriptionStatus } from '@prisma/client';
 import {
@@ -165,40 +166,42 @@ export class SubscriptionsService {
   /** Pantalla "Mi plan": plan, estado, fechas, uso, medio de pago, comprobantes e historial. */
   async summary(businessId: string) {
     const sub = await this.current(businessId);
-    const [usage, events, invoices, pendingCheckout] = await Promise.all([
-      this.limits.usage(businessId),
-      this.prisma.billingEvent.findMany({
-        where: { subscriptionId: sub.id },
-        orderBy: { createdAt: 'desc' },
-        take: 20,
-      }),
-      this.prisma.subscriptionInvoice.findMany({
-        where: { subscriptionId: sub.id },
-        select: {
-          id: true,
-          status: true,
-          amountCents: true,
-          currency: true,
-          periodStart: true,
-          periodEnd: true,
-          paidAt: true,
-          failureReason: true,
-          createdAt: true,
-          plan: { select: { name: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 24,
-      }),
-      this.prisma.subscriptionCheckout.findFirst({
-        where: {
-          subscriptionId: sub.id,
-          status: 'PENDING',
-          createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
-        },
-        select: { id: true, checkoutUrl: true, createdAt: true },
-        orderBy: { createdAt: 'desc' },
-      }),
-    ]);
+    const [usage, events, invoices, pendingCheckout, whatsappUsage] =
+      await Promise.all([
+        this.limits.usage(businessId),
+        this.prisma.billingEvent.findMany({
+          where: { subscriptionId: sub.id },
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+        }),
+        this.prisma.subscriptionInvoice.findMany({
+          where: { subscriptionId: sub.id },
+          select: {
+            id: true,
+            status: true,
+            amountCents: true,
+            currency: true,
+            periodStart: true,
+            periodEnd: true,
+            paidAt: true,
+            failureReason: true,
+            createdAt: true,
+            plan: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 24,
+        }),
+        this.prisma.subscriptionCheckout.findFirst({
+          where: {
+            subscriptionId: sub.id,
+            status: 'PENDING',
+            createdAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+          },
+          select: { id: true, checkoutUrl: true, createdAt: true },
+          orderBy: { createdAt: 'desc' },
+        }),
+        whatsappQuota(this.prisma, businessId),
+      ]);
     return {
       status: sub.status,
       readOnly: isReadOnly(sub.status),
@@ -212,6 +215,8 @@ export class SubscriptionsService {
       scheduledPlan: sub.scheduledPlan,
       whatsappAddon: sub.whatsappAddon,
       whatsapp: hasWhatsApp(sub.plan, sub.whatsappAddon),
+      /** Mensajes de WhatsApp de este mes y tope del plan (null = sin tope). */
+      whatsappUsage,
       amountCents: chargeAmount(sub.plan, sub.billingCycle, sub.whatsappAddon),
       paymentMethod: sub.providerSubscriptionId
         ? { provider: sub.billingProvider }

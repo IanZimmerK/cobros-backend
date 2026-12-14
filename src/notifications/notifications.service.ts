@@ -3,6 +3,11 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { NotificationStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  quotaBlock,
+  whatsappQuota,
+  type WhatsAppQuota,
+} from './whatsapp-quota';
+import {
   EMAIL_SENDER,
   type EmailSender,
   WHATSAPP_SENDER,
@@ -108,6 +113,8 @@ export class NotificationsService {
       take: BATCH,
     });
     let sent = 0;
+    // Cupo de WhatsApp por negocio, calculado una vez por tanda.
+    const quotas = new Map<string, WhatsAppQuota>();
     for (const n of due) {
       const { count } = await this.prisma.notification.updateMany({
         where: { id: n.id, status: 'QUEUED' },
@@ -118,6 +125,19 @@ export class NotificationsService {
       if (stale) {
         await this.finish(n.id, 'SKIPPED', { lastError: stale });
         continue;
+      }
+      let quota: WhatsAppQuota | undefined;
+      if (n.channel === 'WHATSAPP') {
+        quota = quotas.get(n.businessId);
+        if (!quota) {
+          quota = await whatsappQuota(this.prisma, n.businessId, now);
+          quotas.set(n.businessId, quota);
+        }
+        const blocked = quotaBlock(quota);
+        if (blocked) {
+          await this.finish(n.id, 'SKIPPED', { lastError: blocked });
+          continue;
+        }
       }
       try {
         const { messageId } =
@@ -137,6 +157,7 @@ export class NotificationsService {
           providerMessageId: messageId,
           sentAt: new Date(),
         });
+        if (quota) quota.used++;
         sent++;
       } catch (e) {
         const attempts = n.attempts + 1;

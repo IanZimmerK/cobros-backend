@@ -131,6 +131,35 @@ export function ownerDigestMessage(i: {
   ]);
 }
 
+/** Resumen diario para el dueño, por email (texto plano). */
+export function ownerDigestEmail(
+  businessName: string,
+  i: {
+    dueTodayCount: number;
+    dueTodayCents: number;
+    overdueCount: number;
+    overdueCents: number;
+    pendingPayments: number;
+  },
+  panelUrl: string,
+) {
+  const plural = (n: number, one: string, many: string) =>
+    `${n} ${n === 1 ? one : many}`;
+  const lines = [
+    `Resumen de hoy en ${businessName}:`,
+    '',
+    `• Vencen hoy: ${plural(i.dueTodayCount, 'deuda', 'deudas')} por $${money(i.dueTodayCents)}.`,
+    `• Vencidas: ${plural(i.overdueCount, 'deuda', 'deudas')} por $${money(i.overdueCents)}.`,
+    `• Ingresos por revisar: ${i.pendingPayments}.`,
+    '',
+    `Ver el detalle: ${panelUrl}`,
+  ];
+  return {
+    subject: `Resumen de hoy · ${businessName}`,
+    body: lines.join('\n'),
+  };
+}
+
 export function receiptAlertMessage(i: {
   customerName: string;
   amountCents: number | null;

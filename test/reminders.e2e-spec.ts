@@ -2,6 +2,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { NotificationsService } from '../src/notifications/notifications.service';
+import { RemindersService } from '../src/reminders/reminders.service';
 import { createBusiness, startApp, TestBusiness } from './app';
 
 describe('Recordatorios, recibos y avisos al dueño', () => {
@@ -154,6 +155,91 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
     expect(n).toMatchObject({
       status: 'SKIPPED',
       lastError: 'Recordatorios pausados para este cliente',
+    });
+  });
+
+  it('el resumen diario al dueño sale por email, no por WhatsApp', async () => {
+    const svc = app.get(RemindersService);
+    await db.notification.deleteMany({
+      where: { businessId: a.id, template: 'resumen_diario_duenio' },
+    });
+    await svc.ownerDigest(a.id);
+    const n = await db.notification.findFirstOrThrow({
+      where: { businessId: a.id, template: 'resumen_diario_duenio' },
+    });
+    expect(n.channel).toBe('EMAIL');
+    expect(n.recipient).toMatch(/@e2e\.test$/);
+    expect(n.subject).toContain('Resumen de hoy');
+    expect(n.body).toContain('Vencen hoy');
+  });
+
+  describe('tope mensual de WhatsApp', () => {
+    const remindAndProcess = async (name: string, phone: string) => {
+      const c = await customer(name, phone);
+      const d = await debtDueToday(c, 300_000);
+      await http()
+        .post(`${a.base}/debts/${d.id}/remind`)
+        .set(a.auth)
+        .expect(200);
+      await app.get(NotificationsService).processQueue();
+      return (await notes(d.id))[0];
+    };
+
+    it('al llegar al tope del plan, los WhatsApp no salen y queda el motivo', async () => {
+      const sub = await db.businessSubscription.findUniqueOrThrow({
+        where: { businessId: a.id },
+      });
+      const sent = await db.notification.count({
+        where: { businessId: a.id, channel: 'WHATSAPP', status: 'SENT' },
+      });
+      const plan = await db.subscriptionPlan.create({
+        data: {
+          code: `e2e-tope-${Date.now()}`,
+          name: 'Tope',
+          monthlyPriceCents: 0,
+          yearlyPriceCents: 0,
+          features: ['whatsapp'],
+          isCustom: true,
+          whatsappMonthlyLimit: sent,
+        },
+      });
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: plan.id, status: 'active' },
+      });
+      const n = await remindAndProcess('Con tope', '3624666666');
+      expect(n.status).toBe('SKIPPED');
+      expect(n.lastError).toContain(`tope de ${sent} mensajes`);
+
+      const summary = await http()
+        .get(`${a.base}/subscription`)
+        .set(a.auth)
+        .expect(200);
+      expect(summary.body.whatsappUsage).toEqual({ used: sent, limit: sent });
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: sub.planId, status: sub.status },
+      });
+    });
+
+    it('un plan sin WhatsApp, pasada la prueba, no manda', async () => {
+      const sub = await db.businessSubscription.findUniqueOrThrow({
+        where: { businessId: a.id },
+      });
+      const starter = await db.subscriptionPlan.findUniqueOrThrow({
+        where: { code: 'starter' },
+      });
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: starter.id, status: 'active', whatsappAddon: false },
+      });
+      const n = await remindAndProcess('Sin WhatsApp', '3624777777');
+      expect(n.status).toBe('SKIPPED');
+      expect(n.lastError).toContain('no incluye WhatsApp');
+      await db.businessSubscription.update({
+        where: { id: sub.id },
+        data: { planId: sub.planId, status: sub.status },
+      });
     });
   });
 });

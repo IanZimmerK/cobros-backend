@@ -6,6 +6,7 @@ const prisma = new PrismaClient();
 const plans = [
   {
     code: 'starter',
+    whatsappMonthlyLimit: 300,
     whatsappAddonPriceCents: 1500000,
     description: 'Para ordenar las deudas de tus clientes.',
     highlights: [
@@ -23,6 +24,7 @@ const plans = [
   },
   {
     code: 'pro',
+    whatsappMonthlyLimit: 600,
     whatsappAddonPriceCents: 1500000,
     description: 'Cobros de Mercado Pago imputados solos y recordatorios.',
     highlights: [
@@ -40,9 +42,10 @@ const plans = [
   },
   {
     code: 'business',
+    whatsappMonthlyLimit: 1500,
     description: 'Cobranza completa con avisos por WhatsApp.',
     highlights: [
-      'Recordatorios y recibos por WhatsApp incluidos',
+      'Recordatorios y recibos por WhatsApp (hasta 1.500 por mes)',
       'Detección de comprobantes falsos',
       'Hasta 15 usuarios',
     ],
@@ -56,6 +59,7 @@ const plans = [
   },
   {
     code: 'enterprise',
+    whatsappMonthlyLimit: null,
     description: 'Distribuidoras grandes con necesidades a medida.',
     highlights: [
       'API e integraciones',
