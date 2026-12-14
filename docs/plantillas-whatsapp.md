@@ -14,8 +14,13 @@ Consejos para que Meta no las pase a "Marketing" (que cuesta más del doble):
 | `saldo_vencido` | Hola {{1}}, tu saldo con {{2}} por ${{3}} venció hace {{4}} días. Podés transferir ese monto exacto al alias {{5}}. Si ya pagaste, ignorá este mensaje. | José · Distribuidora El Galpón · 50.000,01 · 3 · galpon.mp |
 | `recibo_pago` | Hola {{1}}, {{2}} recibió tu pago de ${{3}}. Tu saldo pendiente es ${{4}}. Gracias. | José · Distribuidora El Galpón · 50.000,01 · 0,00 |
 | `aviso_pago_duenio` | Entró un pago de {{1}} por ${{2}}. Se imputó a: {{3}}. Podés ver el detalle en el panel. | Almacén Don José · 50.000,01 · Pedido semanal |
-| `resumen_diario_duenio` | Resumen de hoy: vencen {{1}} deudas por ${{2}}. Hay {{3}} deudas vencidas por ${{4}}. Ingresos por revisar: {{5}}. Podés ver el detalle en el panel. | 4 · 180.000,04 · 7 · 320.500,12 · 2 |
 | `alerta_comprobante` | Atención: el comprobante que mandó {{1}} por ${{2}} {{3}}. Revisalo en el panel antes de entregar mercadería. | Almacén Don José · 50.000,01 · no coincide con ningún pago de tu cuenta |
+
+El resumen diario al dueño ya no va por WhatsApp sino por email (Meta lo clasificaba como marketing), así que `resumen_diario_duenio` no hace falta. Si ya está cargada en Meta, no molesta.
+
+## Tope mensual
+
+Cada plan tiene un tope de mensajes de WhatsApp por mes (`SubscriptionPlan.whatsappMonthlyLimit`, null = sin tope): Starter 300 y Pro 600 si contratan el adicional, Business 1500, Enterprise sin tope. Durante la prueba gratis, un plan sin WhatsApp tiene 50. Al llegar al tope los envíos quedan como "No enviado" con el motivo, y se ve el uso en "Mi plan".
 
 ## Variables de entorno
 

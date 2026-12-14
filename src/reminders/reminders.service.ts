@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { frontendUrl } from '../config/frontend-url';
 import { todayIn } from '../debts/debts.service';
 import { toWhatsAppNumber } from '../notifications/templates';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -12,7 +14,7 @@ import {
   reminderOffsetToday,
 } from './schedule';
 import {
-  ownerDigestMessage,
+  ownerDigestEmail,
   ownerPaymentMessage,
   receiptMessage,
   reminderMessage,
@@ -25,7 +27,7 @@ const OPEN = ['OPEN', 'PARTIAL'] as const;
  * Recordatorios de cobranza por WhatsApp (RF-21 a RF-25):
  * - antes, el día y después del vencimiento, según los días que configure el negocio;
  * - recibo al cliente y aviso al dueño cuando se imputa un pago;
- * - resumen diario al dueño.
+ * - resumen diario al dueño, por email.
  * Todo pasa por la cola de notificaciones con un dedupeKey: correr el proceso
  * dos veces no duplica mensajes. Un recordatorio encolado no sale si la deuda
  * se pagó antes del envío.
@@ -37,6 +39,7 @@ export class RemindersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly config: ConfigService,
   ) {}
 
   @Cron('0 */15 * * * *')
@@ -117,12 +120,23 @@ export class RemindersService {
     return queued;
   }
 
-  /** Resumen diario al dueño (una vez por día). */
+  /**
+   * Resumen diario al dueño (una vez por día), por email: es un informe y por
+   * WhatsApp Meta lo cobra como marketing.
+   */
   async ownerDigest(businessId: string, now = new Date()) {
     const business = await this.prisma.business.findUniqueOrThrow({
       where: { id: businessId },
+      include: {
+        members: {
+          where: { role: 'OWNER' },
+          include: { user: { select: { email: true } } },
+          take: 1,
+        },
+      },
     });
-    if (!business.ownerDigestEnabled || !business.ownerWhatsapp) return false;
+    const ownerEmail = business.members[0]?.user.email;
+    if (!business.ownerDigestEnabled || !ownerEmail) return false;
     const today = todayIn(business.timezone, now);
     const open = { businessId, status: { in: [...OPEN] } };
     const [dueToday, overdue, pendingPayments] = await Promise.all([
@@ -143,20 +157,24 @@ export class RemindersService {
     const bal = (a: typeof dueToday) =>
       (a._sum.expectedCents ?? 0) - (a._sum.paidCents ?? 0);
     if (!dueToday._count && !overdue._count && !pendingPayments) return false;
-    const msg = ownerDigestMessage({
-      dueTodayCount: dueToday._count,
-      dueTodayCents: bal(dueToday),
-      overdueCount: overdue._count,
-      overdueCents: bal(overdue),
-      pendingPayments,
-    });
+    const email = ownerDigestEmail(
+      business.name,
+      {
+        dueTodayCount: dueToday._count,
+        dueTodayCents: bal(dueToday),
+        overdueCount: overdue._count,
+        overdueCents: bal(overdue),
+        pendingPayments,
+      },
+      `${frontendUrl(this.config)}/panel/${businessId}/deudas`,
+    );
     return this.notifications.enqueue({
       businessId,
-      channel: 'WHATSAPP',
-      template: msg.template,
-      params: msg.params,
-      body: msg.body,
-      recipient: toWhatsAppNumber(business.ownerWhatsapp),
+      channel: 'EMAIL',
+      template: 'resumen_diario_duenio',
+      subject: email.subject,
+      body: email.body,
+      recipient: ownerEmail,
       dedupeKey: `digest:${businessId}:${today.toISOString().slice(0, 10)}`,
     });
   }

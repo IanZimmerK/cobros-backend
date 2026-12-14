@@ -26,6 +26,31 @@ export function chargeAmount(
   return base + addon;
 }
 
+/** Mensajes de WhatsApp por mes durante la prueba gratis, si el plan no lo incluye. */
+export const TRIAL_WHATSAPP_LIMIT = 50;
+
+/**
+ * Tope mensual de WhatsApp del negocio: null = sin tope, 0 = no incluye WhatsApp.
+ * Con WhatsApp (en el plan o como adicional) rige el tope del plan; sin él, solo
+ * se permite un cupo chico mientras dura la prueba gratis.
+ */
+export function whatsappMonthlyLimit(
+  sub: {
+    status: string;
+    whatsappAddon: boolean;
+    plan: {
+      features: string[];
+      whatsappAddonPriceCents: number | null;
+      whatsappMonthlyLimit: number | null;
+    };
+  } | null,
+): number | null {
+  if (!sub) return 0;
+  if (hasWhatsApp(sub.plan, sub.whatsappAddon))
+    return sub.plan.whatsappMonthlyLimit;
+  return sub.status === 'trialing' ? TRIAL_WHATSAPP_LIMIT : 0;
+}
+
 /** WhatsApp disponible: incluido en el plan o contratado como adicional. */
 export const hasWhatsApp = (
   plan: { features: string[]; whatsappAddonPriceCents: number | null },

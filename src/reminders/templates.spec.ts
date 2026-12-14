@@ -1,5 +1,6 @@
 import {
   TEMPLATES,
+  ownerDigestEmail,
   ownerDigestMessage,
   ownerPaymentMessage,
   receiptMessage,
@@ -111,5 +112,26 @@ describe('calendario de recordatorios', () => {
         new Date('2026-12-11T13:30:00Z'),
       ),
     ).toBe(10);
+  });
+});
+
+describe('ownerDigestEmail', () => {
+  it('arma asunto y texto con los totales', () => {
+    const e = ownerDigestEmail(
+      'El Galpón',
+      {
+        dueTodayCount: 1,
+        dueTodayCents: 5000001,
+        overdueCount: 2,
+        overdueCents: 100,
+        pendingPayments: 3,
+      },
+      'https://app/panel/b/deudas',
+    );
+    expect(e.subject).toBe('Resumen de hoy · El Galpón');
+    expect(e.body).toContain('Vencen hoy: 1 deuda por $50.000,01.');
+    expect(e.body).toContain('Vencidas: 2 deudas por $1,00.');
+    expect(e.body).toContain('Ingresos por revisar: 3.');
+    expect(e.body).toContain('https://app/panel/b/deudas');
   });
 });
