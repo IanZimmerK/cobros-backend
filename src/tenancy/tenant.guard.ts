@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import { MemberRole } from '@prisma/client';
 import type { AuthedRequest } from '../common/authed-request';
 import { PrismaService } from '../prisma/prisma.service';
+import { hasFeature } from '../billing/pricing';
 import { isReadOnly } from '../subscriptions/lifecycle';
 import {
   ALLOW_READ_ONLY_KEY,
@@ -78,7 +79,7 @@ export class TenantGuard implements CanActivate {
       FEATURE_KEY,
       targets,
     );
-    if (feature && !subscription.plan.features.includes(feature)) {
+    if (feature && !hasFeature(subscription, feature)) {
       throw new ForbiddenException(
         `Tu plan ${subscription.plan.name} no incluye esta función. Mejorá tu plan para usarla.`,
       );

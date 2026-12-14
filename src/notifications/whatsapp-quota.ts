@@ -13,6 +13,8 @@ export function monthStart(timezone: string, now = new Date()) {
 
 export interface WhatsAppQuota {
   used: number;
+  /** true: el cupo es el de la prueba gratis (se cuenta desde que empezó). */
+  trial: boolean;
   /** null = sin tope; 0 = el plan no incluye WhatsApp. */
   limit: number | null;
 }
@@ -30,6 +32,7 @@ export async function whatsappQuota(
       subscription: {
         select: {
           status: true,
+          createdAt: true,
           whatsappAddon: true,
           plan: {
             select: {
@@ -42,21 +45,27 @@ export async function whatsappQuota(
       },
     },
   });
+  const sub = business.subscription;
+  const trial = sub?.status === 'trialing';
   const used = await prisma.notification.count({
     where: {
       businessId,
       channel: 'WHATSAPP',
       status: 'SENT',
-      sentAt: { gte: monthStart(business.timezone, now) },
+      sentAt: {
+        gte: trial ? sub.createdAt : monthStart(business.timezone, now),
+      },
     },
   });
-  return { used, limit: whatsappMonthlyLimit(business.subscription) };
+  return { used, trial, limit: whatsappMonthlyLimit(sub) };
 }
 
 /** Motivo para no mandar, o null si queda cupo. */
 export function quotaBlock(q: WhatsAppQuota) {
   if (q.limit === null || q.used < q.limit) return null;
-  return q.limit === 0
-    ? 'Tu plan no incluye WhatsApp. Sumalo como adicional o pasá al plan Business.'
+  if (q.limit === 0)
+    return 'Tu plan no incluye WhatsApp. Sumalo como adicional o pasá al plan Business.';
+  return q.trial
+    ? `Usaste los ${q.limit} mensajes de WhatsApp de la prueba gratis. Elegí un plan con WhatsApp para seguir mandando.`
     : `Se alcanzó el tope de ${q.limit} mensajes de WhatsApp de este mes. Se renueva el 1.º del mes que viene.`;
 }
