@@ -467,7 +467,7 @@ export class AdminService {
     return this.business(id);
   }
 
-  /** Equipo de TURNIX con acceso al panel central. */
+  /** Equipo de Saldix con acceso al panel central. */
   team() {
     return this.prisma.user.findMany({
       where: { platformRole: 'SUPER_ADMIN' },
@@ -476,7 +476,7 @@ export class AdminService {
     });
   }
 
-  /** Da acceso al panel central a alguien que ya tiene cuenta en TURNIX. */
+  /** Da acceso al panel central a alguien que ya tiene cuenta en Saldix. */
   async grantAdmin(email: string, adminId: string) {
     const user = await this.prisma.user.findUnique({
       where: { email: email.toLowerCase() },

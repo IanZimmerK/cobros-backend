@@ -2,7 +2,7 @@ import type { WebhookRequest } from '../../billing/providers/billing-provider';
 
 /**
  * Cobros de reservas en la cuenta del propio negocio (flujo B del plan maestro).
- * Cada llamada usa el token OAuth de ese negocio: TURNIX nunca cobra con una
+ * Cada llamada usa el token OAuth de ese negocio: Saldix nunca cobra con una
  * credencial global en nombre de los comercios.
  */
 

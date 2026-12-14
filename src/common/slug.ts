@@ -20,4 +20,5 @@ export const RESERVED_SLUGS = new Set([
   'registro',
   'reserva',
   'turnix',
+  'saldix',
 ]);
