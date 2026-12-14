@@ -14,7 +14,7 @@ export class CloudApiWhatsAppMedia implements WhatsAppMedia {
   async download(mediaId: string) {
     const auth = { Authorization: `Bearer ${this.token}` };
     const meta = await fetch(
-      `https://graph.facebook.com/v20.0/${encodeURIComponent(mediaId)}`,
+      `https://graph.facebook.com/v23.0/${encodeURIComponent(mediaId)}`,
       { headers: auth },
     );
     if (!meta.ok) throw new Error(`WhatsApp media → ${meta.status}`);
