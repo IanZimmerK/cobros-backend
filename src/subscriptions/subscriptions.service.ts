@@ -32,6 +32,7 @@ import {
   limitOf,
   PlanLimitsService,
 } from './plan-limits.service';
+import { whatsappMode } from '../notifications/whatsapp-mode';
 
 /** Los planes con precio a medida (0) se contratan con ventas, no desde el panel. */
 export const isSelfServe = (plan: {
@@ -83,8 +84,10 @@ export class SubscriptionsService {
     this.graceDays = Number(config.get('SUBSCRIPTION_GRACE_DAYS', 7));
   }
 
-  quote(selection: SelectionDto) {
-    return quoteModules(this.prisma, this.config, selection);
+  async quote(selection: SelectionDto) {
+    const quote = await quoteModules(this.prisma, this.config, selection);
+    // El panel explica quién paga a Meta: Saldix (plataforma) o el comercio.
+    return { ...quote, whatsappMode: whatsappMode(this.config) };
   }
   async resolvePlan(
     code: string,

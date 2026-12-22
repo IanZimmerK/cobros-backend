@@ -45,7 +45,11 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       .get(b.base + '/debts/' + String(d.body.id) + '/reminder-draft')
       .set(b.auth)
       .expect(200);
-    expect(r.body).toMatchObject({ recipient: '5493794111111', queued: false });
+    expect(r.body).toMatchObject({
+      recipient: '5493794111111',
+      queued: false,
+      automatic: false,
+    });
     expect(r.body.body).toContain('Ana');
     expect(
       (await http().post(path).set(b.auth).send({ mode: 'batch' })).body.queued,
@@ -83,6 +87,16 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       where: { debtId },
       orderBy: { createdAt: 'asc' },
     });
+
+  it('con WhatsApp en el plan, el borrador ofrece el envío automático', async () => {
+    const c = await customer('Borrador Auto', '3624999111');
+    const d = await debtDueToday(c, 100_000);
+    const r = await http()
+      .get(`${a.base}/debts/${d.id}/reminder-draft`)
+      .set(a.auth)
+      .expect(200);
+    expect(r.body).toMatchObject({ automatic: true, queued: false });
+  });
 
   it('el día del vencimiento sale un recordatorio con monto exacto y alias, una sola vez', async () => {
     const c = await customer('José Fernández', '3624222222');

@@ -94,6 +94,11 @@ export class RemindersController {
     if (mode === 'manual')
       return {
         queued: false,
+        // Si el plan manda WhatsApp automático, el panel ofrece enviarlo desde Saldix.
+        automatic: await this.notifications.allowsWhatsApp(
+          t.businessId,
+          msg.template,
+        ),
         body: debt.business.transferAlias
           ? msg.body
           : msg.body.replace(
