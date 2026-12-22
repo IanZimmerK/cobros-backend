@@ -26,27 +26,25 @@ export function chargeAmount(
   return base + addon;
 }
 
-/** Mensajes de WhatsApp gratis durante toda la prueba, sea cual sea el plan. */
+/** Mensajes de WhatsApp para toda la prueba gratis, si eligió WhatsApp. */
 export const TRIAL_WHATSAPP_LIMIT = 100;
 
 /**
- * ¿El negocio tiene esta función? Durante la prueba gratis tiene todas, así
- * prueba lo que más vende (Mercado Pago, recordatorios, WhatsApp) aunque haya
- * elegido un plan más chico.
+ * ¿El plan del negocio tiene esta función? La prueba gratis incluye lo que el
+ * negocio eligió al registrarse: un cambio de plan rige desde el primer cobro,
+ * así nadie usa funciones de otro plan sin pagarlas.
  */
 export function hasFeature(
-  sub: { status: string; plan: { features: string[] } } | null | undefined,
+  sub: { plan: { features: string[] } } | null | undefined,
   feature: string,
 ) {
-  return (
-    !!sub && (sub.status === 'trialing' || sub.plan.features.includes(feature))
-  );
+  return !!sub && sub.plan.features.includes(feature);
 }
 
 /**
  * Tope de WhatsApp del negocio: null = sin tope, 0 = no incluye WhatsApp.
- * En la prueba gratis, TRIAL_WHATSAPP_LIMIT para toda la prueba; después, el
- * tope mensual del plan si tiene WhatsApp (incluido o adicional).
+ * Sin WhatsApp en el plan (ni adicional), 0. En la prueba gratis,
+ * TRIAL_WHATSAPP_LIMIT para toda la prueba; después, el tope mensual del plan.
  */
 export function whatsappMonthlyLimit(
   sub: {
@@ -59,11 +57,9 @@ export function whatsappMonthlyLimit(
     };
   } | null,
 ): number | null {
-  if (!sub) return 0;
+  if (!sub || !hasWhatsApp(sub.plan, sub.whatsappAddon)) return 0;
   if (sub.status === 'trialing') return TRIAL_WHATSAPP_LIMIT;
-  return hasWhatsApp(sub.plan, sub.whatsappAddon)
-    ? sub.plan.whatsappMonthlyLimit
-    : 0;
+  return sub.plan.whatsappMonthlyLimit;
 }
 
 /** WhatsApp disponible: incluido en el plan o contratado como adicional. */

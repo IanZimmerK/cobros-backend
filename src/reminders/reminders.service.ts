@@ -49,13 +49,16 @@ export class RemindersService {
       where: {
         subscription: { status: { in: ['trialing', 'active', 'past_due'] } },
       },
-      select: { id: true, timezone: true },
+      select: { id: true, timezone: true, reminderHour: true },
     });
     for (const b of businesses) {
       const hour = localHour(b.timezone, now);
       try {
         if (hour >= DIGEST_FROM_HOUR) await this.ownerDigest(b.id, now);
-        if (hour >= SEND_FROM_HOUR && hour < SEND_UNTIL_HOUR)
+        if (
+          hour >= (b.reminderHour ?? SEND_FROM_HOUR) &&
+          hour < SEND_UNTIL_HOUR
+        )
           await this.scheduleReminders(b.id, now);
       } catch (e) {
         this.logger.warn(
@@ -71,12 +74,24 @@ export class RemindersService {
       where: { id: businessId },
       include: {
         subscription: {
-          select: { status: true, plan: { select: { features: true } } },
+          select: {
+            status: true,
+            whatsappAddon: true,
+            plan: { select: { features: true } },
+          },
         },
       },
     });
-    if (!business.remindersEnabled) return 0;
-    if (!hasFeature(business.subscription, 'reminders')) return 0;
+    if (
+      !business.remindersEnabled ||
+      !(await this.notifications.allowsWhatsApp(businessId))
+    )
+      return 0;
+    if (
+      !hasFeature(business.subscription, 'reminders') &&
+      !business.subscription?.whatsappAddon
+    )
+      return 0;
     const offsets = business.reminderOffsets.length
       ? business.reminderOffsets
       : [-3, 0, 3, 7];
@@ -114,7 +129,7 @@ export class RemindersService {
         params: msg.params,
         body: msg.body,
         recipient: d.customer.phone ? toWhatsAppNumber(d.customer.phone) : null,
-        dedupeKey: `reminder:${d.id}:${offset}`,
+        dedupeKey: `reminder:${d.id}:${today.toISOString().slice(0, 10)}`,
         customerId: d.customer.id,
         debtId: d.id,
       });
@@ -205,57 +220,63 @@ export class RemindersService {
           'Se pagó la deuda',
         );
 
-    const customer = payment.allocations[0].debt.customer;
-    const paidCents = payment.allocations.reduce(
-      (acc, a) => acc + a.amountCents,
-      0,
+    if (!(await this.notifications.allowsWhatsApp(payment.businessId))) return;
+    const customerIds = new Set(
+      payment.allocations.map((a) => a.debt.customerId),
     );
-    const business = payment.business;
+    for (const id of customerIds) {
+      const allocations = payment.allocations.filter(
+        (a) => a.debt.customerId === id,
+      );
+      const customer = allocations[0].debt.customer;
+      const paidCents = allocations.reduce((acc, a) => acc + a.amountCents, 0);
+      const business = payment.business;
 
-    if (business.receiptsEnabled) {
-      const pending = await this.prisma.debt.aggregate({
-        where: {
+      if (business.receiptsEnabled) {
+        const pending = await this.prisma.debt.aggregate({
+          where: {
+            businessId: business.id,
+            customerId: customer.id,
+            status: { in: [...OPEN] },
+          },
+          _sum: { expectedCents: true, paidCents: true },
+        });
+        const msg = receiptMessage({
+          customerName: customer.firstName,
+          businessName: business.name,
+          paidCents,
+          pendingCents:
+            (pending._sum.expectedCents ?? 0) - (pending._sum.paidCents ?? 0),
+        });
+        await this.notifications.enqueue({
           businessId: business.id,
+          channel: 'WHATSAPP',
+          template: msg.template,
+          params: msg.params,
+          body: msg.body,
+          recipient: customer.phone ? toWhatsAppNumber(customer.phone) : null,
+          dedupeKey: `receipt:${payment.id}:${customer.id}:${paidCents}`,
           customerId: customer.id,
-          status: { in: [...OPEN] },
-        },
-        _sum: { expectedCents: true, paidCents: true },
-      });
-      const msg = receiptMessage({
-        customerName: customer.firstName,
-        businessName: business.name,
-        paidCents,
-        pendingCents:
-          (pending._sum.expectedCents ?? 0) - (pending._sum.paidCents ?? 0),
-      });
-      await this.notifications.enqueue({
-        businessId: business.id,
-        channel: 'WHATSAPP',
-        template: msg.template,
-        params: msg.params,
-        body: msg.body,
-        recipient: customer.phone ? toWhatsAppNumber(customer.phone) : null,
-        dedupeKey: `receipt:${payment.id}:${paidCents}`,
-        customerId: customer.id,
-        paymentId: payment.id,
-      });
-    }
-    if (business.ownerWhatsapp) {
-      const msg = ownerPaymentMessage({
-        customerName: customer.firstName,
-        paidCents,
-        concepts: payment.allocations.map((a) => a.debt.concept),
-      });
-      await this.notifications.enqueue({
-        businessId: business.id,
-        channel: 'WHATSAPP',
-        template: msg.template,
-        params: msg.params,
-        body: msg.body,
-        recipient: toWhatsAppNumber(business.ownerWhatsapp),
-        dedupeKey: `owner-payment:${payment.id}:${paidCents}`,
-        paymentId: payment.id,
-      });
+          paymentId: payment.id,
+        });
+      }
+      if (business.ownerWhatsapp) {
+        const msg = ownerPaymentMessage({
+          customerName: customer.firstName,
+          paidCents,
+          concepts: allocations.map((a) => a.debt.concept),
+        });
+        await this.notifications.enqueue({
+          businessId: business.id,
+          channel: 'WHATSAPP',
+          template: msg.template,
+          params: msg.params,
+          body: msg.body,
+          recipient: toWhatsAppNumber(business.ownerWhatsapp),
+          dedupeKey: `owner-payment:${payment.id}:${customer.id}:${paidCents}`,
+          paymentId: payment.id,
+        });
+      }
     }
   }
 }

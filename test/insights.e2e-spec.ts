@@ -116,6 +116,24 @@ describe('Puntaje, proyección, estado de cuenta y cierre de mes', () => {
       .expect(200);
   });
 
+  it('dos cierres simultáneos no duplican el saldo del cliente', async () => {
+    const id = await customer('Cierre simultáneo');
+    await debt(id, 120000, '2026-10-01', '2026-10-01', 'A');
+    await debt(id, 150000, '2026-10-12', '2026-10-12', 'B');
+    const close = () =>
+      http()
+        .post(a.base + '/debts/monthly-close')
+        .set(a.auth)
+        .send({ period: '2026-10', dueDate: '2026-11-10', customerIds: [id] });
+    const results = await Promise.all([close(), close()]);
+    expect(results.every((r) => [200, 409].includes(r.status))).toBe(true);
+    const open = await db.debt.findMany({
+      where: { customerId: id, status: 'OPEN' },
+    });
+    expect(open).toHaveLength(1);
+    expect(open[0].amountCents).toBe(270000);
+  });
+
   it('el cierre de mes agrupa las deudas del mes de cada cliente en un resumen', async () => {
     const c = await customer('Almacén Mensual');
     await debt(c, 100_000, '2026-11-03', '2026-11-03', 'Entrega 1');

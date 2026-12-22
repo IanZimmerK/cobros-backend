@@ -12,6 +12,18 @@ export function validateEnv(
   if (!get('DATABASE_URL')) errors.push('Falta DATABASE_URL');
   if (!get('JWT_SECRET')) errors.push('Falta JWT_SECRET');
 
+  if (get('WHATSAPP_PROVIDER') === 'cloud') {
+    const mode = get('WHATSAPP_MODE') || 'plataforma';
+    if (!['plataforma', 'comercio'].includes(mode))
+      errors.push('WHATSAPP_MODE debe ser plataforma o comercio');
+    const needed =
+      mode === 'comercio'
+        ? ['WHATSAPP_APP_ID', 'WHATSAPP_CONFIG_ID', 'WHATSAPP_APP_SECRET']
+        : ['WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID'];
+    for (const k of needed)
+      if (!get(k)) errors.push(`Falta ${k} (WhatsApp en modo ${mode})`);
+  }
+
   if (production) {
     if (get('JWT_SECRET').length < 32)
       errors.push('JWT_SECRET debe tener al menos 32 caracteres');

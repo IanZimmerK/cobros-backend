@@ -44,6 +44,7 @@ export class StatementService {
             logoUrl: true,
             brandColor: true,
             transferAlias: true,
+            timezone: true,
           },
         },
         debts: {

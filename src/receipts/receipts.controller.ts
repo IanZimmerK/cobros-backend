@@ -46,7 +46,10 @@ export class ReceiptsController {
     return this.prisma.receipt.findMany({
       where: {
         businessId: t.businessId,
-        ...(q.status && { status: q.status }),
+        status:
+          q.queue === 'review'
+            ? { in: ['NEEDS_REVIEW', 'FAKE', 'REUSED'] }
+            : q.status,
       },
       omit: { extraction: true },
       include: {

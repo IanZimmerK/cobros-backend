@@ -28,6 +28,34 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
     await app?.close();
   });
 
+  it('Starter prepara el texto sin encolar ni enviar', async () => {
+    const b = await createBusiness(http, 'starter');
+    const c = await http()
+      .post(b.base + '/customers')
+      .set(b.auth)
+      .send({ firstName: 'Ana', phone: '3794111111' })
+      .expect(201);
+    const d = await http()
+      .post(b.base + '/debts')
+      .set(b.auth)
+      .send({ customerId: c.body.id, concept: 'Pedido', amountCents: 9000 })
+      .expect(201);
+    const path = b.base + '/debts/' + String(d.body.id) + '/remind';
+    const r = await http()
+      .get(b.base + '/debts/' + String(d.body.id) + '/reminder-draft')
+      .set(b.auth)
+      .expect(200);
+    expect(r.body).toMatchObject({ recipient: '5493794111111', queued: false });
+    expect(r.body.body).toContain('Ana');
+    expect(
+      (await http().post(path).set(b.auth).send({ mode: 'batch' })).body.queued,
+    ).toBe(false);
+    expect(
+      await db.notification.count({
+        where: { businessId: b.id, channel: 'WHATSAPP' },
+      }),
+    ).toBe(0);
+  });
   const customer = async (firstName: string, phone?: string) =>
     (
       await http()
@@ -136,8 +164,34 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       .expect(200);
     expect(again.body).toMatchObject({
       queued: false,
-      reason: 'Ya se mandó un recordatorio hoy',
+      reason: 'Ya hay un recordatorio registrado hoy',
     });
+  });
+
+  it('evita duplicar un aviso automático y uno manual en el mismo día', async () => {
+    const c = await customer('Una vez', '3624888888');
+    const d = await debtDueToday(c, 553200);
+    await http()
+      .post(a.base + '/reminders/run')
+      .set(a.auth)
+      .expect(200);
+    const r = await http()
+      .post(a.base + '/debts/' + d.id + '/remind')
+      .set(a.auth)
+      .expect(200);
+    expect(r.body.queued).toBe(false);
+    expect(await notes(d.id)).toHaveLength(1);
+  });
+
+  it('no informa como enviado un recordatorio sin teléfono', async () => {
+    const c = await customer('Contacto pendiente');
+    const d = await debtDueToday(c, 420500);
+    const r = await http()
+      .post(a.base + '/debts/' + d.id + '/remind')
+      .set(a.auth)
+      .expect(200);
+    expect(r.body.queued).toBe(false);
+    expect(r.body.reason).toContain('WhatsApp');
   });
 
   it('pausar los recordatorios de un cliente evita el envío', async () => {
@@ -226,36 +280,42 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       });
     });
 
-    it('un plan sin WhatsApp, pasada la prueba, no manda', async () => {
+    it('un plan sin WhatsApp no encola: ofrece el envío manual', async () => {
       const sub = await db.businessSubscription.findUniqueOrThrow({
         where: { businessId: a.id },
       });
       const starter = await db.subscriptionPlan.findUniqueOrThrow({
         where: { code: 'starter' },
       });
-      await db.businessSubscription.update({
-        where: { id: sub.id },
-        data: { planId: starter.id, status: 'active', whatsappAddon: false },
-      });
-      const n = await remindAndProcess('Sin WhatsApp', '3624777777');
-      expect(n.status).toBe('SKIPPED');
-      expect(n.lastError).toContain('no incluye WhatsApp');
+      // Ni pasada la prueba ni durante ella: la prueba tiene lo que eligió.
+      for (const status of ['active', 'trialing'] as const) {
+        await db.businessSubscription.update({
+          where: { id: sub.id },
+          data: { planId: starter.id, status, whatsappAddon: false },
+        });
+        const c = await customer(`Sin WhatsApp ${status}`, '3624777777');
+        const d = await debtDueToday(c, 300_000);
+        const res = await http()
+          .post(`${a.base}/debts/${d.id}/remind`)
+          .set(a.auth)
+          .expect(200);
+        expect(res.body).toMatchObject({ queued: false });
+        expect(res.body.reason).toContain('envío manual');
+        expect(await notes(d.id)).toHaveLength(0);
+      }
       await db.businessSubscription.update({
         where: { id: sub.id },
         data: { planId: sub.planId, status: sub.status },
       });
     });
 
-    it('en la prueba gratis, cualquier plan manda WhatsApp hasta el cupo de la prueba', async () => {
+    it('en la prueba gratis con WhatsApp, el cupo es el de la prueba', async () => {
       const sub = await db.businessSubscription.findUniqueOrThrow({
         where: { businessId: a.id },
       });
-      const starter = await db.subscriptionPlan.findUniqueOrThrow({
-        where: { code: 'starter' },
-      });
       await db.businessSubscription.update({
         where: { id: sub.id },
-        data: { planId: starter.id, status: 'trialing', whatsappAddon: false },
+        data: { status: 'trialing' },
       });
       const n = await remindAndProcess('En prueba', '3624888888');
       expect(n.status).toBe('SENT');
@@ -269,7 +329,7 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       });
       await db.businessSubscription.update({
         where: { id: sub.id },
-        data: { planId: sub.planId, status: sub.status },
+        data: { status: sub.status },
       });
     });
   });

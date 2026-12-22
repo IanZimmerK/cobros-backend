@@ -70,6 +70,7 @@ export class PaymentsController {
   @UseGuards(JwtAuthGuard, TenantGuard)
   @Roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.RECEPTIONIST)
   @HttpCode(200)
+  @RequiresFeature('online_payments')
   @Post('businesses/:businessId/integrations/mercadopago/sync')
   async sync(@Tenant() t: TenantContext) {
     return { created: await this.payments.syncRecent(t.businessId) };

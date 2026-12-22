@@ -1,7 +1,9 @@
+import { BusinessWhatsApp, WhatsAppController } from './whatsapp-business';
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
+import { whatsappCloud, whatsappMode } from './whatsapp-mode';
 import {
   CloudApiWhatsAppSender,
   EMAIL_SENDER,
@@ -13,13 +15,15 @@ import {
 
 /**
  * EMAIL_PROVIDER=smtp (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM) o log.
- * WHATSAPP_PROVIDER=cloud (WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID) o log.
+ * WHATSAPP_PROVIDER=cloud o log. Con cloud, WHATSAPP_MODE=plataforma (número de
+ * Saldix: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID) o comercio (número propio).
  * Global: bookings y pagos avisan al confirmar, reprogramar o cancelar.
  */
 @Global()
 @Module({
-  controllers: [NotificationsController],
+  controllers: [NotificationsController, WhatsAppController],
   providers: [
+    BusinessWhatsApp,
     NotificationsService,
     {
       provide: EMAIL_SENDER,
@@ -39,17 +43,18 @@ import {
     },
     {
       provide: WHATSAPP_SENDER,
-      inject: [ConfigService],
-      useFactory: (c: ConfigService) =>
-        c.get('WHATSAPP_PROVIDER', 'log') === 'cloud'
-          ? new CloudApiWhatsAppSender(
-              c.getOrThrow('WHATSAPP_TOKEN'),
-              c.getOrThrow('WHATSAPP_PHONE_NUMBER_ID'),
-              c.get('WHATSAPP_LANGUAGE', 'es_AR'),
-            )
-          : new LogWhatsAppSender(),
+      inject: [ConfigService, BusinessWhatsApp],
+      useFactory: (c: ConfigService, wa: BusinessWhatsApp) => {
+        if (!whatsappCloud(c)) return new LogWhatsAppSender();
+        if (whatsappMode(c) === 'comercio') return wa;
+        return new CloudApiWhatsAppSender(
+          c.getOrThrow('WHATSAPP_TOKEN'),
+          c.getOrThrow('WHATSAPP_PHONE_NUMBER_ID'),
+          c.get('WHATSAPP_LANGUAGE', 'es_AR'),
+        );
+      },
     },
   ],
-  exports: [NotificationsService],
+  exports: [BusinessWhatsApp, NotificationsService, EMAIL_SENDER],
 })
 export class NotificationsModule {}

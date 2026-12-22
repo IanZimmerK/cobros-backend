@@ -34,21 +34,15 @@ describe('tope mensual de WhatsApp', () => {
       }),
     ).toBe(300);
   });
-  it('sin WhatsApp: cupo chico en la prueba y nada después', () => {
-    expect(
-      whatsappMonthlyLimit({
-        status: 'trialing',
-        whatsappAddon: false,
-        plan: plan([], 300),
-      }),
-    ).toBe(TRIAL_WHATSAPP_LIMIT);
-    expect(
-      whatsappMonthlyLimit({
-        status: 'active',
-        whatsappAddon: false,
-        plan: plan([], 300),
-      }),
-    ).toBe(0);
+  it('sin WhatsApp en el plan no hay cupo, ni siquiera en la prueba', () => {
+    for (const status of ['trialing', 'active'])
+      expect(
+        whatsappMonthlyLimit({
+          status,
+          whatsappAddon: false,
+          plan: plan([], 300),
+        }),
+      ).toBe(0);
   });
   it('null es sin tope', () => {
     expect(
@@ -89,20 +83,12 @@ describe('tope mensual de WhatsApp', () => {
       'prueba gratis',
     );
   });
-  it('en la prueba gratis están todas las funciones', () => {
+  it('la prueba gratis tiene solo las funciones del plan elegido', () => {
     const starter = { features: [] as string[] };
-    expect(hasFeature({ status: 'trialing', plan: starter }, 'reminders')).toBe(
+    expect(hasFeature({ plan: starter }, 'reminders')).toBe(false);
+    expect(hasFeature({ plan: { features: ['reminders'] } }, 'reminders')).toBe(
       true,
     );
-    expect(hasFeature({ status: 'active', plan: starter }, 'reminders')).toBe(
-      false,
-    );
-    expect(
-      hasFeature(
-        { status: 'active', plan: { features: ['reminders'] } },
-        'reminders',
-      ),
-    ).toBe(true);
     expect(hasFeature(null, 'reminders')).toBe(false);
   });
 });

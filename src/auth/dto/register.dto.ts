@@ -1,3 +1,6 @@
+import { Type } from 'class-transformer';
+import { ValidateNested, IsObject } from 'class-validator';
+import { SelectionDto } from '../../subscriptions/modules';
 import { Transform } from 'class-transformer';
 import { MaxByteLength } from '../../common/max-byte-length';
 import { BusinessCategory } from '@prisma/client';
@@ -13,6 +16,12 @@ import {
 } from 'class-validator';
 
 export class RegisterDto {
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => SelectionDto)
+  selection?: SelectionDto;
+
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
@@ -55,6 +64,12 @@ export class RegisterDto {
   category?: BusinessCategory;
 
   @IsOptional()
-  @IsIn(['starter', 'pro', 'business'])
+  @Matches(/^(starter|pro|business|flex-[0-9a-f]{24})$/)
   planCode?: string;
+  @IsOptional() @IsString() @MaxLength(30) phone?: string;
+  @IsOptional() @IsString() @MaxLength(160) address?: string;
+  @IsOptional()
+  @Matches(/^([a-zA-Z0-9.-]{6,20}|\d{22})$/)
+  transferAlias?: string;
+  @IsOptional() @IsIn(['due', 'before', 'followup']) reminderSchedule?: string;
 }

@@ -32,6 +32,7 @@ export class AllocateDto {
 }
 
 export class ManualPaymentDto {
+  @IsOptional() @IsUUID('4') requestId?: string;
   @IsInt() @Min(1) @Max(2_000_000_000) amountCents!: number;
   @IsOptional() @IsISO8601() receivedAt?: string;
   @IsOptional() @IsUUID() customerId?: string;
@@ -50,6 +51,7 @@ export class IgnorePaymentDto {
 }
 
 export class ListPaymentsQuery {
+  @IsOptional() @IsEnum({ review: 'review' }) queue?: string;
   @IsOptional() @IsEnum(PaymentMatchStatus) status?: PaymentMatchStatus;
   @IsOptional() @IsUUID() customerId?: string;
 }

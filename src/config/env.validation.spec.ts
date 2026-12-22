@@ -56,3 +56,36 @@ describe('validateEnv', () => {
     );
   });
 });
+
+describe('WhatsApp según el modo', () => {
+  const base = {
+    DATABASE_URL: 'x',
+    JWT_SECRET: 'y',
+    WHATSAPP_PROVIDER: 'cloud',
+  };
+  it('plataforma (por defecto) pide el token y el número de Saldix', () => {
+    expect(() => validateEnv(base)).toThrow('WHATSAPP_TOKEN');
+    expect(() =>
+      validateEnv({
+        ...base,
+        WHATSAPP_TOKEN: 't',
+        WHATSAPP_PHONE_NUMBER_ID: '1',
+      }),
+    ).not.toThrow();
+  });
+  it('comercio pide los datos de Embedded Signup', () => {
+    expect(() => validateEnv({ ...base, WHATSAPP_MODE: 'comercio' })).toThrow(
+      'WHATSAPP_CONFIG_ID',
+    );
+  });
+  it('rechaza un modo desconocido', () => {
+    expect(() =>
+      validateEnv({
+        ...base,
+        WHATSAPP_MODE: 'otro',
+        WHATSAPP_TOKEN: 't',
+        WHATSAPP_PHONE_NUMBER_ID: '1',
+      }),
+    ).toThrow('WHATSAPP_MODE');
+  });
+});
