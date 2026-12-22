@@ -7,6 +7,8 @@ export const E2E_PORT = 4520;
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
+  EMAIL_PROVIDER: 'log',
+  WHATSAPP_PROVIDER: 'log',
   DATABASE_URL: process.env.E2E_DATABASE_URL,
   JWT_SECRET: 'e2e-secret',
   PORT: String(E2E_PORT),

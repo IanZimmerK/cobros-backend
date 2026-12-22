@@ -1,6 +1,8 @@
 import {
+  Body,
   Controller,
   HttpCode,
+  Get,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -37,11 +39,18 @@ export class RemindersController {
     return { queued: await this.reminders.scheduleReminders(t.businessId) };
   }
 
+  @Roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.RECEPTIONIST)
+  @Get('debts/:id/reminder-draft')
+  draft(@Tenant() t: TenantContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.remind('manual', t, id);
+  }
+
   /** Manda ya un recordatorio de esta deuda (uno por día como máximo). */
   @Roles(MemberRole.OWNER, MemberRole.ADMIN, MemberRole.RECEPTIONIST)
   @HttpCode(200)
   @Post('debts/:id/remind')
   async remind(
+    @Body('mode') mode: string | undefined,
     @Tenant() t: TenantContext,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
@@ -67,6 +76,53 @@ export class RemindersController {
     const recipient = debt.customer.phone
       ? toWhatsAppNumber(debt.customer.phone)
       : null;
+    if (debt.customer.remindersPaused)
+      return {
+        queued: false,
+        body: msg.body,
+        reason: 'Recordatorios pausados para este cliente',
+      };
+    if (!recipient)
+      return {
+        queued: false,
+        body: msg.body,
+        reason: 'El cliente no tiene un WhatsApp válido',
+      };
+    if (mode === 'manual')
+      return {
+        queued: false,
+        body: debt.business.transferAlias
+          ? msg.body
+          : msg.body.replace(
+              ' Podés transferir ese monto exacto al alias de siempre.',
+              '',
+            ),
+        recipient,
+      };
+    if (mode === 'batch') {
+      const plan = (
+        await this.prisma.businessSubscription.findUnique({
+          where: { businessId: t.businessId },
+          include: { plan: true },
+        })
+      )?.plan;
+      if (
+        !plan ||
+        (!plan.features.includes('batch') &&
+          !['business', 'enterprise'].includes(plan.code))
+      )
+        return {
+          queued: false,
+          reason: 'Activá el módulo de envíos por lote.',
+        };
+    }
+    if (!(await this.notifications.allowsWhatsApp(t.businessId, msg.template)))
+      return {
+        queued: false,
+        body: msg.body,
+        reason:
+          'Usá el envío manual o vinculá WhatsApp Business en Configuración',
+      };
     const queued = await this.notifications.enqueue({
       businessId: t.businessId,
       channel: 'WHATSAPP',
@@ -74,7 +130,7 @@ export class RemindersController {
       params: msg.params,
       body: msg.body,
       recipient,
-      dedupeKey: `manual:${debt.id}:${today.toISOString().slice(0, 10)}`,
+      dedupeKey: `reminder:${debt.id}:${today.toISOString().slice(0, 10)}`,
       customerId: debt.customerId,
       debtId: debt.id,
     });
@@ -84,7 +140,7 @@ export class RemindersController {
       reason: !recipient
         ? 'El cliente no tiene un WhatsApp válido'
         : !queued
-          ? 'Ya se mandó un recordatorio hoy'
+          ? 'Ya hay un recordatorio registrado hoy'
           : null,
     };
   }

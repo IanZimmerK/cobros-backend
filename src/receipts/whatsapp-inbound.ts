@@ -56,6 +56,7 @@ export function validMetaSignature(
 }
 
 export interface InboundFile {
+  phoneId?: string;
   messageId: string;
   from: string;
   mediaId: string;
@@ -66,8 +67,18 @@ export interface InboundFile {
 export function inboundFiles(body: unknown): InboundFile[] {
   const out: InboundFile[] = [];
   const entries =
-    (body as { entry?: { changes?: { value?: { messages?: unknown[] } }[] }[] })
-      ?.entry ?? [];
+    (
+      body as {
+        entry?: {
+          changes?: {
+            value?: {
+              metadata?: { phone_number_id?: string };
+              messages?: unknown[];
+            };
+          }[];
+        }[];
+      }
+    )?.entry ?? [];
   for (const e of entries)
     for (const c of e.changes ?? [])
       for (const m of (c.value?.messages ?? []) as {
@@ -85,6 +96,9 @@ export function inboundFiles(body: unknown): InboundFile[] {
               : undefined;
         if (media?.id)
           out.push({
+            ...(c.value?.metadata?.phone_number_id
+              ? { phoneId: c.value.metadata.phone_number_id }
+              : {}),
             messageId: m.id,
             from: m.from,
             mediaId: media.id,

@@ -7,16 +7,12 @@ import { FakeReceiptReader } from './readers/fake-receipt-reader';
 import { RECEIPT_READER } from './readers/receipt-reader';
 import { ReceiptsController } from './receipts.controller';
 import { ReceiptsService } from './receipts.service';
-import {
-  CloudApiWhatsAppMedia,
-  FakeWhatsAppMedia,
-  WHATSAPP_MEDIA,
-} from './whatsapp-inbound';
+import { FakeWhatsAppMedia, WHATSAPP_MEDIA } from './whatsapp-inbound';
 import { WhatsAppInboundController } from './whatsapp-inbound.controller';
 
 /**
  * RECEIPTS_AI_PROVIDER=anthropic (ANTHROPIC_API_KEY, RECEIPTS_AI_MODEL) o fake.
- * WHATSAPP_PROVIDER=cloud baja los archivos de WhatsApp con WHATSAPP_TOKEN.
+ * WHATSAPP_PROVIDER=cloud baja los archivos de WhatsApp con la cuenta vinculada.
  */
 @Module({
   imports: [CollectionsModule, PaymentsModule],
@@ -37,10 +33,7 @@ import { WhatsAppInboundController } from './whatsapp-inbound.controller';
     {
       provide: WHATSAPP_MEDIA,
       inject: [ConfigService],
-      useFactory: (c: ConfigService) =>
-        c.get('WHATSAPP_PROVIDER', 'log') === 'cloud'
-          ? new CloudApiWhatsAppMedia(c.getOrThrow('WHATSAPP_TOKEN'))
-          : new FakeWhatsAppMedia(),
+      useFactory: () => new FakeWhatsAppMedia(),
     },
   ],
 })

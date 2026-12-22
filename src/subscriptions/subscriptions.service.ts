@@ -1,4 +1,11 @@
 import {
+  type SelectionDto,
+  quoteModules,
+  resolveModules,
+  modular,
+  lowerPlan,
+} from './modules';
+import {
   BadRequestException,
   ConflictException,
   HttpException,
@@ -26,12 +33,25 @@ import {
 } from './plan-limits.service';
 
 /** Los planes con precio a medida (0) se contratan con ventas, no desde el panel. */
-export const isSelfServe = (plan: { monthlyPriceCents: number }) =>
-  plan.monthlyPriceCents > 0;
+export const isSelfServe = (plan: {
+  monthlyPriceCents: number;
+  isCustom: boolean;
+  active: boolean;
+}) => plan.active && !plan.isCustom && plan.monthlyPriceCents > 0;
 
 const withPlans = {
   plan: true,
-  scheduledPlan: { select: { code: true, name: true } },
+  scheduledPlan: {
+    select: {
+      code: true,
+      name: true,
+      highlights: true,
+      features: true,
+      monthlyPriceCents: true,
+      yearlyPriceCents: true,
+      whatsappAddonPriceCents: true,
+    },
+  },
 } satisfies Prisma.BusinessSubscriptionInclude;
 
 export type CurrentSubscription = Prisma.BusinessSubscriptionGetPayload<{
@@ -56,16 +76,39 @@ export class SubscriptionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly limits: PlanLimitsService,
-    config: ConfigService,
+    private readonly config: ConfigService,
     @Inject(BILLING_PROVIDER) private readonly provider: BillingProvider,
   ) {
     this.graceDays = Number(config.get('SUBSCRIPTION_GRACE_DAYS', 7));
   }
 
+  quote(selection: SelectionDto) {
+    return quoteModules(this.prisma, this.config, selection);
+  }
+  async resolvePlan(
+    code: string,
+    selection?: SelectionDto,
+    currentCode?: string,
+  ) {
+    if (selection)
+      return resolveModules(this.prisma, this.config, selection, code);
+    if (modular(code) && currentCode !== code)
+      throw new BadRequestException('Revisá la selección de módulos.');
+    const plan = await this.prisma.subscriptionPlan.findFirst({
+      where: { code, active: true },
+    });
+    if (!plan) throw new NotFoundException('Plan inexistente');
+    if (!isSelfServe(plan) && !(modular(code) && currentCode === code))
+      throw new BadRequestException(
+        'Este plan se contrata con el equipo comercial.',
+      );
+    return plan;
+  }
   listPlans() {
     return this.prisma.subscriptionPlan.findMany({
-      where: { active: true },
+      where: { active: true, isCustom: false },
       select: {
+        tier: true,
         code: true,
         name: true,
         monthlyPriceCents: true,
@@ -209,7 +252,18 @@ export class SubscriptionsService {
       graceEndsAt:
         sub.status === 'past_due' ? graceEndsAt(sub, this.graceDays) : null,
       cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
-      scheduledPlan: sub.scheduledPlan,
+      scheduledPlan: sub.scheduledPlan
+        ? {
+            code: sub.scheduledPlan.code,
+            name: sub.scheduledPlan.name,
+            amountCents: chargeAmount(
+              sub.scheduledPlan,
+              sub.billingCycle,
+              sub.whatsappAddon,
+            ),
+            highlights: sub.scheduledPlan.highlights,
+          }
+        : null,
       whatsappAddon: sub.whatsappAddon,
       whatsapp: hasWhatsApp(sub.plan, sub.whatsappAddon),
       amountCents: chargeAmount(sub.plan, sub.billingCycle, sub.whatsappAddon),
@@ -219,6 +273,9 @@ export class SubscriptionsService {
       pendingCheckout,
       invoices,
       plan: {
+        maxMembers: sub.plan.maxMembers,
+        highlights: sub.plan.highlights,
+        tier: sub.plan.tier,
         code: sub.plan.code,
         name: sub.plan.name,
         monthlyPriceCents: sub.plan.monthlyPriceCents,
@@ -236,12 +293,7 @@ export class SubscriptionsService {
     };
   }
 
-  /**
-   * Cambio de plan. Durante la prueba se aplica en el momento. Con un plan pago,
-   * bajar de plan se programa para la renovación (el próximo débito ya sale con
-   * el precio nuevo) y subir se hace con un checkout: el plan cambia cuando el
-   * proveedor confirma el pago.
-   */
+  /** Solo permite programar una baja o deshacer una elección pendiente. */
   async changePlan(
     businessId: string,
     actorUserId: string,
@@ -253,19 +305,29 @@ export class SubscriptionsService {
         'Regularizá el pago de tu suscripción para cambiar de plan.',
       );
     }
-    const target = await this.prisma.subscriptionPlan.findFirst({
-      where: { code: dto.planCode, active: true },
-    });
-    if (!target) throw new NotFoundException('Plan inexistente');
-    if (!isSelfServe(target)) {
-      throw new BadRequestException(
-        `El plan ${target.name} se contrata con nuestro equipo comercial.`,
-      );
-    }
+    const target = await this.resolvePlan(
+      dto.planCode,
+      dto.selection,
+      sub.plan.code,
+    );
     if (target.id === sub.planId && !sub.scheduledPlanId) {
       throw new BadRequestException('Ya estás en ese plan');
     }
 
+    if (sub.cancelAtPeriodEnd)
+      throw new ConflictException('Primero elegí Mantener mi suscripción.');
+    if (dto.billingCycle && dto.billingCycle !== sub.billingCycle)
+      throw new BadRequestException(
+        'El cambio de ciclo requiere un nuevo checkout.',
+      );
+    if (sub.scheduledPlanId && target.id !== sub.planId)
+      throw new ConflictException(
+        'Ya hay un cambio programado. Primero confirmá que querés conservar tu plan actual.',
+      );
+    if (sub.status === 'trialing' && target.id !== sub.planId)
+      throw new PaymentRequiredException(
+        'Elegí el plan y autorizá el pago. Conservás la prueba actual hasta que se acredite el primer cobro.',
+      );
     const exceeded = exceededLimits(
       await this.limits.usage(businessId),
       target,
@@ -280,25 +342,16 @@ export class SubscriptionsService {
       });
     }
 
-    if (sub.status === 'trialing' || target.id === sub.planId) {
-      // En prueba se cambia en el momento; volver al plan actual descarta un cambio programado.
-      const cycle = dto.billingCycle ?? sub.billingCycle;
-      await this.syncDebitAmount(sub, target, cycle);
+    if (target.id === sub.planId) {
+      await this.syncDebitAmount(sub, target, sub.billingCycle);
       await this.record(
         sub.id,
         actorUserId,
-        'plan_changed',
-        {
-          from: sub.plan.code,
-          to: target.code,
-        },
-        {
-          planId: target.id,
-          scheduledPlanId: null,
-          ...(dto.billingCycle && { billingCycle: dto.billingCycle }),
-        },
+        'plan_schedule_reverted',
+        { from: sub.scheduledPlan?.code ?? null, to: target.code },
+        { scheduledPlanId: null },
       );
-    } else if (target.tier < sub.plan.tier) {
+    } else if (lowerPlan(sub.plan, target, sub.billingCycle === 'YEARLY')) {
       await this.syncDebitAmount(sub, target, sub.billingCycle);
       await this.record(
         sub.id,

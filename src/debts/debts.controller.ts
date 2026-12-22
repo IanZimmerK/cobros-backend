@@ -59,6 +59,12 @@ export class DebtsController {
     return this.importer.confirm(t.businessId, user.sub, dto);
   }
 
+  @Roles(MemberRole.OWNER, MemberRole.ADMIN)
+  @Get('aging')
+  aging(@Tenant() t: TenantContext) {
+    return this.debts.aging(t.businessId);
+  }
+
   @Get()
   list(@Tenant() t: TenantContext, @Query() query: ListDebtsQuery) {
     return this.debts.list(t.businessId, query);

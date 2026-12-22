@@ -16,14 +16,21 @@ import {
 } from 'class-validator';
 
 export class CreateDebtDto {
+  @IsOptional() @IsInt() @Min(1) @Max(12) installments?: number;
   @IsUUID() customerId!: string;
-  @IsString() @MinLength(1) @MaxLength(200) concept!: string;
+  @IsString() @MinLength(1) @Matches(/\S/) @MaxLength(200) concept!: string;
   /** Importe en centavos. */
   @IsInt() @Min(1) @Max(2_000_000_000) amountCents!: number;
   /** Fecha de emisión (YYYY-MM-DD). Por defecto, hoy. */
-  @IsOptional() @IsISO8601({ strict: true }) issuedAt?: string;
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsISO8601({ strict: true })
+  issuedAt?: string;
   /** Vencimiento (YYYY-MM-DD). Por defecto, emisión + plazo habitual del cliente. */
-  @IsOptional() @IsISO8601({ strict: true }) dueDate?: string;
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsISO8601({ strict: true })
+  dueDate?: string;
   @IsOptional() @IsString() @MaxLength(100) externalRef?: string;
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
 }
@@ -47,7 +54,7 @@ export class MonthlyCloseDto {
   /** Mes a cerrar, "YYYY-MM". */
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) period!: string;
   /** Vencimiento del resumen (YYYY-MM-DD). */
-  @IsISO8601({ strict: true }) dueDate!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({ strict: true }) dueDate!: string;
   /** Solo estos clientes; vacío: todos los que tengan deudas del mes. */
   @IsOptional() @IsUUID('4', { each: true }) customerIds?: string[];
   /** true: solo muestra qué se agruparía, sin guardar. */

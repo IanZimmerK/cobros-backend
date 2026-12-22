@@ -18,6 +18,7 @@ export class UploadReceiptDto {
 }
 
 export class ListReceiptsQuery {
+  @IsOptional() @IsEnum({ review: 'review' }) queue?: string;
   @IsOptional() @IsEnum(ReceiptStatus) status?: ReceiptStatus;
 }
 

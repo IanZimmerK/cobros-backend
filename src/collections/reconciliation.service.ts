@@ -68,7 +68,9 @@ export class ReconciliationService {
       // Devuelto o contracargado después de imputado: se deshace la imputación.
       if (p.status !== 'approved' && existing.matchStatus !== 'IGNORED') {
         await this.prisma.$transaction(async (tx) => {
+          await this.lockPayment(tx, businessId, existing.id);
           const allocations = await tx.allocation.findMany({
+            orderBy: { debtId: 'asc' },
             where: { paymentId: existing.id, reversedAt: null },
           });
           for (const a of allocations) await this.reverseInTx(tx, a.id, null);
@@ -133,7 +135,7 @@ export class ReconciliationService {
       },
     });
     const hit = exactMatch(payment.amountCents, debts);
-    if (hit) {
+    if (hit && (!payment.customerId || payment.customerId === hit.customerId)) {
       try {
         await this.allocate(
           payment.businessId,
@@ -151,8 +153,8 @@ export class ReconciliationService {
       }
     }
     if (looksLikeSale(payment.operationType, payment.channel))
-      await this.prisma.payment.update({
-        where: { id: payment.id },
+      await this.prisma.payment.updateMany({
+        where: { id: payment.id, matchStatus: 'UNMATCHED', allocatedCents: 0 },
         data: {
           matchStatus: 'IGNORED',
           notes: 'Venta por Point o QR sin deuda que coincida',
@@ -168,97 +170,121 @@ export class ReconciliationService {
     items: AllocationInput[],
     method: AllocationMethod = 'MANUAL',
   ) {
+    const payment = await this.prisma.$transaction((tx) =>
+      this.allocateInTx(tx, businessId, userId, paymentId, items, method),
+    );
+    await this.notifyPayment(paymentId);
+    return payment;
+  }
+
+  private async allocateInTx(
+    tx: Tx,
+    businessId: string,
+    userId: string | null,
+    paymentId: string,
+    items: AllocationInput[],
+    method: AllocationMethod,
+  ) {
     if (!items.length)
       throw new BadRequestException('Elegí al menos una deuda');
     if (new Set(items.map((i) => i.debtId)).size !== items.length)
       throw new BadRequestException('Hay deudas repetidas');
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const payment = await this.lockPayment(tx, businessId, paymentId);
-      const debtIds = items.map((i) => i.debtId);
-      await tx.$queryRaw`SELECT id FROM "Debt" WHERE id IN (${Prisma.join(debtIds)}) FOR UPDATE`;
-      const debts = await tx.debt.findMany({
-        where: { id: { in: debtIds }, businessId },
-      });
-      if (debts.length !== items.length)
-        throw new NotFoundException('Deuda inexistente');
 
-      const total = items.reduce((acc, i) => acc + i.amountCents, 0);
-      if (
-        items.some(
-          (i) => !Number.isSafeInteger(i.amountCents) || i.amountCents <= 0,
-        )
+    const payment = await this.lockPayment(tx, businessId, paymentId);
+    if (payment.matchStatus === 'IGNORED')
+      throw new ConflictException(
+        'Volvé a poner el pago en revisión antes de imputarlo',
+      );
+    const debtIds = items.map((i) => i.debtId);
+    await tx.$queryRaw`SELECT id FROM "Debt" WHERE "businessId" = ${businessId} AND id IN (${Prisma.join(debtIds)}) ORDER BY id FOR UPDATE`;
+    const debts = await tx.debt.findMany({
+      where: { id: { in: debtIds }, businessId },
+    });
+    if (debts.length !== items.length)
+      throw new NotFoundException('Deuda inexistente');
+
+    if (
+      payment.source === 'MANUAL' &&
+      payment.customerId &&
+      debts.some((d) => d.customerId !== payment.customerId)
+    )
+      throw new ConflictException(
+        'La deuda no corresponde al cliente del pago',
+      );
+    const total = items.reduce((acc, i) => acc + i.amountCents, 0);
+    if (
+      items.some(
+        (i) => !Number.isSafeInteger(i.amountCents) || i.amountCents <= 0,
       )
-        throw new BadRequestException('Importe inválido');
-      if (total > payment.amountCents - payment.allocatedCents)
-        throw new ConflictException('Se imputa más de lo que queda del pago');
+    )
+      throw new BadRequestException('Importe inválido');
+    if (total > payment.amountCents - payment.allocatedCents)
+      throw new ConflictException('Se imputa más de lo que queda del pago');
 
-      for (const item of items) {
-        const debt = debts.find((d) => d.id === item.debtId)!;
-        if (debt.status === 'CANCELED' || debt.status === 'PAID')
-          throw new ConflictException(
-            `La deuda "${debt.concept}" no está abierta`,
-          );
-        if (item.amountCents > balanceOf(debt))
-          throw new ConflictException(
-            `Se imputa más que el saldo de "${debt.concept}"`,
-          );
-        await tx.allocation.create({
-          data: {
-            businessId,
-            paymentId,
-            debtId: debt.id,
-            amountCents: item.amountCents,
-            method,
-            createdById: userId,
-          },
-        });
-        const paidCents = debt.paidCents + item.amountCents;
-        const status = debtStatusFor(
-          debt.status,
-          debt.expectedCents,
-          paidCents,
+    for (const item of items) {
+      const debt = debts.find((d) => d.id === item.debtId)!;
+      if (debt.status === 'CANCELED' || debt.status === 'PAID')
+        throw new ConflictException(
+          `La deuda "${debt.concept}" no está abierta`,
         );
-        await tx.debt.update({
-          where: { id: debt.id },
-          data: {
-            paidCents,
-            status,
-            paidAt: status === 'PAID' ? payment.receivedAt : null,
-          },
-        });
-      }
-
-      const allocatedCents = payment.allocatedCents + total;
-      const customers = new Set(debts.map((d) => d.customerId));
-      const updated = await tx.payment.update({
-        where: { id: paymentId },
+      if (item.amountCents > balanceOf(debt))
+        throw new ConflictException(
+          `Se imputa más que el saldo de "${debt.concept}"`,
+        );
+      await tx.allocation.create({
         data: {
-          allocatedCents,
-          matchStatus: matchStatusFor(payment.amountCents, allocatedCents),
-          ...(!payment.customerId &&
-            customers.size === 1 && { customerId: [...customers][0] }),
+          businessId,
+          paymentId,
+          debtId: debt.id,
+          amountCents: item.amountCents,
+          method,
+          createdById: userId,
         },
       });
-      if (userId)
-        await tx.auditLog.create({
-          data: {
-            businessId,
-            userId,
-            action: 'payment.allocate',
-            entity: 'payment',
-            entityId: paymentId,
-            metadata: { items: items.map((i) => ({ ...i })), method },
-          },
-        });
-      return updated;
+      const paidCents = debt.paidCents + item.amountCents;
+      const status = debtStatusFor(debt.status, debt.expectedCents, paidCents);
+      await tx.debt.update({
+        where: { id: debt.id },
+        data: {
+          paidCents,
+          status,
+          paidAt: status === 'PAID' ? payment.receivedAt : null,
+        },
+      });
+    }
+
+    const allocatedCents = payment.allocatedCents + total;
+    const customers = new Set(debts.map((d) => d.customerId));
+    const updated = await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        allocatedCents,
+        matchStatus: matchStatusFor(payment.amountCents, allocatedCents),
+        ...(!payment.customerId &&
+          customers.size === 1 && { customerId: [...customers][0] }),
+      },
     });
+    if (userId)
+      await tx.auditLog.create({
+        data: {
+          businessId,
+          userId,
+          action: 'payment.allocate',
+          entity: 'payment',
+          entityId: paymentId,
+          metadata: { items: items.map((i) => ({ ...i })), method },
+        },
+      });
+    return updated;
+  }
+
+  private async notifyPayment(paymentId: string) {
     // Recibo y aviso al dueño: si fallan, la imputación ya quedó hecha.
     await this.reminders
       .afterAllocation(paymentId)
       .catch((e: Error) =>
         this.logger.warn(`Avisos del pago ${paymentId} fallaron: ${e.message}`),
       );
-    return updated;
   }
 
   /** Deshace una imputación: la deuda vuelve a tener saldo y el pago, disponible. */
@@ -268,7 +294,11 @@ export class ReconciliationService {
         where: { id: allocationId, businessId },
       });
       if (!a) throw new NotFoundException('Imputación inexistente');
-      if (a.reversedAt) return a;
+      await this.lockPayment(tx, businessId, a.paymentId);
+      const current = await tx.allocation.findUniqueOrThrow({
+        where: { id: a.id },
+      });
+      if (current.reversedAt) return current;
       const reversed = await this.reverseInTx(tx, allocationId, userId);
       await tx.auditLog.create({
         data: {
@@ -302,7 +332,12 @@ export class ReconciliationService {
       tx.payment.findUniqueOrThrow({ where: { id: a.paymentId } }),
       tx.debt.findUniqueOrThrow({ where: { id: a.debtId } }),
     ]);
-    const paidCents = Math.max(debt.paidCents - a.amountCents, 0);
+    if (
+      debt.paidCents < a.amountCents ||
+      payment.allocatedCents < a.amountCents
+    )
+      throw new ConflictException('Los saldos no coinciden con la imputación');
+    const paidCents = debt.paidCents - a.amountCents;
     await tx.debt.update({
       where: { id: debt.id },
       data: {
@@ -311,12 +346,24 @@ export class ReconciliationService {
         paidAt: null,
       },
     });
-    const allocatedCents = Math.max(payment.allocatedCents - a.amountCents, 0);
+    const allocatedCents = payment.allocatedCents - a.amountCents;
     await tx.payment.update({
       where: { id: payment.id },
       data: {
         allocatedCents,
         matchStatus: matchStatusFor(payment.amountCents, allocatedCents),
+      },
+    });
+    await tx.notification.updateMany({
+      where: {
+        businessId: a.businessId,
+        paymentId: a.paymentId,
+        status: 'QUEUED',
+        template: { in: ['recibo_pago', 'aviso_pago_duenio'] },
+      },
+      data: {
+        status: 'SKIPPED',
+        lastError: 'Se revirtió una imputación del pago',
       },
     });
     return tx.allocation.update({
@@ -335,35 +382,79 @@ export class ReconciliationService {
       customerId?: string;
       notes?: string;
       allocations?: AllocationInput[];
+      requestId?: string;
     },
   ) {
-    if (input.customerId) {
-      const ok = await this.prisma.customer.count({
-        where: { id: input.customerId, businessId },
+    // La misma operación mantiene su identificador si se perdió la respuesta HTTP.
+    const key = input.requestId;
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (key) {
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key},0))`;
+        const existing = await tx.payment.findUnique({
+          where: { id: key },
+          include: {
+            allocations: { select: { debtId: true, amountCents: true } },
+          },
+        });
+        if (existing) {
+          const { allocations, ...payment } = existing;
+          const signature = (list: AllocationInput[]) =>
+            list
+              .map((a) => a.debtId + ':' + a.amountCents)
+              .sort()
+              .join(',');
+          if (
+            payment.source !== 'MANUAL' ||
+            payment.businessId !== businessId ||
+            payment.createdById !== userId ||
+            payment.amountCents !== input.amountCents ||
+            payment.customerId !== (input.customerId ?? null) ||
+            payment.notes !== (input.notes ?? null) ||
+            (input.receivedAt &&
+              payment.receivedAt.getTime() !== input.receivedAt.getTime()) ||
+            signature(allocations) !== signature(input.allocations ?? [])
+          )
+            throw new ConflictException(
+              'El identificador de este cobro ya fue utilizado. Revisá el historial antes de continuar.',
+            );
+          return { payment, notify: false };
+        }
+      }
+      if (
+        input.customerId &&
+        !(await tx.customer.count({
+          where: { id: input.customerId, businessId },
+        }))
+      )
+        throw new NotFoundException('Cliente inexistente');
+      const payment = await tx.payment.create({
+        data: {
+          id: key,
+          businessId,
+          source: 'MANUAL',
+          amountCents: input.amountCents,
+          receivedAt: input.receivedAt ?? new Date(),
+          customerId: input.customerId,
+          notes: input.notes,
+          paymentMethodId: 'cash',
+          createdById: userId,
+        },
       });
-      if (!ok) throw new NotFoundException('Cliente inexistente');
-    }
-    const payment = await this.prisma.payment.create({
-      data: {
-        businessId,
-        source: 'MANUAL',
-        amountCents: input.amountCents,
-        receivedAt: input.receivedAt ?? new Date(),
-        customerId: input.customerId,
-        notes: input.notes,
-        paymentMethodId: 'cash',
-        createdById: userId,
-      },
+      if (!input.allocations?.length) return { payment, notify: false };
+      return {
+        payment: await this.allocateInTx(
+          tx,
+          businessId,
+          userId,
+          payment.id,
+          input.allocations,
+          'MANUAL',
+        ),
+        notify: true,
+      };
     });
-    if (input.allocations?.length)
-      return this.allocate(
-        businessId,
-        userId,
-        payment.id,
-        input.allocations,
-        'MANUAL',
-      );
-    return payment;
+    if (result.notify) await this.notifyPayment(result.payment.id);
+    return result.payment;
   }
 
   /** Marca un ingreso como que no es un cobro de deudas (o lo vuelve a la bandeja). */
@@ -444,7 +535,7 @@ export class ReconciliationService {
   }
 
   private async lockPayment(tx: Tx, businessId: string, paymentId: string) {
-    await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Payment" WHERE "businessId" = ${businessId} AND id = ${paymentId} FOR UPDATE`;
     const payment = await tx.payment.findFirst({
       where: { id: paymentId, businessId },
     });

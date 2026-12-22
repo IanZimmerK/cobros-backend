@@ -51,6 +51,7 @@ export class UpdateSettingsDto {
   @Min(-15, { each: true })
   @Max(60, { each: true })
   reminderOffsets?: number[];
+  @ValidateIf((_, value) => value !== undefined) @IsInt() @Min(8) @Max(19) reminderHour?: number;
 
   /** Alias o CBU/CVU que se informa en los recordatorios. */
   @IsOptional()

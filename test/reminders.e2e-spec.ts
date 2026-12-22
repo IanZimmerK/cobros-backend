@@ -27,6 +27,34 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
     await app?.close();
   });
 
+  it('Starter prepara el texto sin encolar ni enviar', async () => {
+    const b = await createBusiness(http, 'starter');
+    const c = await http()
+      .post(b.base + '/customers')
+      .set(b.auth)
+      .send({ firstName: 'Ana', phone: '3794111111' })
+      .expect(201);
+    const d = await http()
+      .post(b.base + '/debts')
+      .set(b.auth)
+      .send({ customerId: c.body.id, concept: 'Pedido', amountCents: 9000 })
+      .expect(201);
+    const path = b.base + '/debts/' + String(d.body.id) + '/remind';
+    const r = await http()
+      .get(b.base + '/debts/' + String(d.body.id) + '/reminder-draft')
+      .set(b.auth)
+      .expect(200);
+    expect(r.body).toMatchObject({ recipient: '5493794111111', queued: false });
+    expect(r.body.body).toContain('Ana');
+    expect(
+      (await http().post(path).set(b.auth).send({ mode: 'batch' })).body.queued,
+    ).toBe(false);
+    expect(
+      await db.notification.count({
+        where: { businessId: b.id, channel: 'WHATSAPP' },
+      }),
+    ).toBe(0);
+  });
   const customer = async (firstName: string, phone?: string) =>
     (
       await http()
@@ -135,8 +163,34 @@ describe('Recordatorios, recibos y avisos al dueño', () => {
       .expect(200);
     expect(again.body).toMatchObject({
       queued: false,
-      reason: 'Ya se mandó un recordatorio hoy',
+      reason: 'Ya hay un recordatorio registrado hoy',
     });
+  });
+
+  it('evita duplicar un aviso automático y uno manual en el mismo día', async () => {
+    const c = await customer('Una vez', '3624888888');
+    const d = await debtDueToday(c, 553200);
+    await http()
+      .post(a.base + '/reminders/run')
+      .set(a.auth)
+      .expect(200);
+    const r = await http()
+      .post(a.base + '/debts/' + d.id + '/remind')
+      .set(a.auth)
+      .expect(200);
+    expect(r.body.queued).toBe(false);
+    expect(await notes(d.id)).toHaveLength(1);
+  });
+
+  it('no informa como enviado un recordatorio sin teléfono', async () => {
+    const c = await customer('Contacto pendiente');
+    const d = await debtDueToday(c, 420500);
+    const r = await http()
+      .post(a.base + '/debts/' + d.id + '/remind')
+      .set(a.auth)
+      .expect(200);
+    expect(r.body.queued).toBe(false);
+    expect(r.body.reason).toContain('WhatsApp');
   });
 
   it('pausar los recordatorios de un cliente evita el envío', async () => {

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { monthlyDate, splitCents } from './installments';
 import {
   BadRequestException,
   ConflictException,
@@ -66,6 +68,63 @@ export class DebtsService {
         'El vencimiento no puede ser anterior a la emisión',
       );
 
+    const count = dto.installments ?? 1;
+    if (count > 1) {
+      const plan = randomUUID();
+      const mean = dto.amountCents / count;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await this.prisma.$transaction(async (tx) => {
+            const open = await tx.debt.findMany({
+              where: {
+                businessId,
+                status: { in: [...OPEN_STATUSES] },
+                expectedCents: {
+                  gte: Math.ceil(mean - 99),
+                  lte: Math.floor(mean + 99),
+                },
+              },
+              select: { expectedCents: true },
+            });
+            const amounts = splitCents(
+              dto.amountCents,
+              count,
+              new Set(open.map((d) => d.expectedCents)),
+            );
+            const schedule = await tx.debt.createManyAndReturn({
+              data: amounts.map((amountCents, i) => ({
+                businessId,
+                customerId: customer.id,
+                createdById: userId,
+                concept:
+                  dto.concept.trim() + ' · Cuota ' + (i + 1) + '/' + count,
+                externalRef: dto.externalRef,
+                notes: dto.notes,
+                issuedAt,
+                dueDate: monthlyDate(dueDate, i),
+                installmentPlanId: plan,
+                installmentNumber: i + 1,
+                installmentCount: count,
+                amountCents,
+                expectedCents: amountCents,
+              })),
+            });
+            schedule.sort(
+              (a, b) => a.installmentNumber! - b.installmentNumber!,
+            );
+            return { ...schedule[0], schedule };
+          });
+        } catch (error) {
+          if (
+            !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+            error.code !== 'P2002'
+          )
+            throw error;
+          if (attempt >= MAX_ATTEMPTS)
+            throw new ConflictException('Volvé a intentar el alta de cuotas.');
+        }
+      }
+    }
     // Dos altas simultáneas pueden elegir el mismo monto: el índice único
     // parcial rechaza la segunda y se reintenta con el siguiente libre.
     for (let attempt = 1; ; attempt++) {
@@ -102,9 +161,13 @@ export class DebtsService {
   }
 
   /** Monto único libre para este importe entre las deudas abiertas del negocio. */
-  private async nextExpectedCents(businessId: string, amountCents: number) {
+  private async nextExpectedCents(
+    businessId: string,
+    amountCents: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     const [from, to] = candidateRange(amountCents);
-    const open = await this.prisma.debt.findMany({
+    const open = await db.debt.findMany({
       where: {
         businessId,
         status: { in: [...OPEN_STATUSES] },
@@ -174,6 +237,7 @@ export class DebtsService {
         status: 'OPEN',
         paidCents: 0,
         source: { not: 'MONTHLY_CLOSE' },
+        installmentPlanId: null,
         issuedAt: { gte: from, lt: to },
         ...(input.customerIds?.length && {
           customerId: { in: input.customerIds },
@@ -198,58 +262,148 @@ export class DebtsService {
       amountCents: number;
       debtId?: string;
     }[] = [];
-    for (const [customerId, list] of groups) {
-      if (list.length < 2) continue; // una sola deuda no necesita resumen
-      const amountCents = list.reduce((a, d) => a + d.amountCents, 0);
-      const row = {
-        customerId,
-        customerName: list[0].customer.firstName,
-        debts: list.length,
-        amountCents,
-      };
-      if (input.dryRun) {
-        results.push(row);
-        continue;
-      }
-      const summary = await this.create(
-        businessId,
-        userId,
-        {
-          customerId,
-          concept: `Resumen de ${monthName} (${list.length} comprobantes)`,
-          amountCents,
-          issuedAt:
-            to.toISOString().slice(0, 10) > input.dueDate
-              ? input.dueDate
-              : new Date(to.getTime() - 86_400_000).toISOString().slice(0, 10),
-          dueDate: input.dueDate,
-          notes: list
-            .map(
-              (d) =>
-                `${d.issuedAt.toISOString().slice(0, 10)} · ${d.concept} · $${(d.amountCents / 100).toFixed(2)}`,
-            )
-            .join('\n')
-            .slice(0, 1000),
-        },
-        { source: 'MONTHLY_CLOSE' },
-      );
-      await this.prisma.debt.update({
-        where: { id: summary.id },
-        data: { period: input.period },
-      });
-      for (const d of list)
-        await this.cancel(
-          businessId,
-          userId,
-          d.id,
-          `Incluida en el resumen ${summary.id}`,
-        );
-      results.push({ ...row, debtId: summary.id });
+    if (input.dryRun) {
+      for (const [customerId, list] of groups)
+        if (list.length >= 2)
+          results.push({
+            customerId,
+            customerName: list[0].customer.firstName,
+            debts: list.length,
+            amountCents: list.reduce((a, d) => a + d.amountCents, 0),
+          });
+      return { period: input.period, customers: results.length, results };
     }
-    return { period: input.period, customers: results.length, results };
+    return this.prisma.$transaction(
+      async (tx) => {
+        const ids = [...groups.values()]
+          .filter((list) => list.length >= 2)
+          .flat()
+          .map((d) => d.id);
+        if (ids.length) {
+          const locked = await tx.$queryRaw<
+            { id: string }[]
+          >`SELECT id FROM "Debt" WHERE "businessId"=${businessId} AND id IN (${Prisma.join(ids)}) AND status='OPEN' AND "paidCents"=0 ORDER BY id FOR UPDATE`;
+          if (locked.length !== ids.length)
+            throw new ConflictException(
+              'Las deudas cambiaron. Volvé a revisar el cierre.',
+            );
+        }
+        for (const [customerId, list] of groups) {
+          if (list.length < 2) continue; // una sola deuda no necesita resumen
+          const amountCents = list.reduce((a, d) => a + d.amountCents, 0);
+          const row = {
+            customerId,
+            customerName: list[0].customer.firstName,
+            debts: list.length,
+            amountCents,
+          };
+          if (amountCents > 2_000_000_000)
+            throw new BadRequestException(
+              'El resumen supera el importe máximo permitido',
+            );
+          const expectedCents = await this.nextExpectedCents(
+            businessId,
+            amountCents,
+            tx,
+          );
+          const dueDate = toDate(input.dueDate);
+          const summary = await tx.debt.create({
+            data: {
+              businessId,
+              customerId,
+              createdById: userId,
+              source: 'MONTHLY_CLOSE',
+              period: input.period,
+              concept: `Resumen de ${monthName} (${list.length} comprobantes)`,
+              amountCents,
+              expectedCents,
+              issuedAt: new Date(
+                Math.min(to.getTime() - DAY_MS, dueDate.getTime()),
+              ),
+              dueDate,
+              notes: list
+                .map(
+                  (d) =>
+                    `${d.issuedAt.toISOString().slice(0, 10)} · ${d.concept} · $${(d.amountCents / 100).toFixed(2)}`,
+                )
+                .join('\n')
+                .slice(0, 1000),
+            },
+          });
+          await tx.auditLog.createMany({
+            data: list.map((d) => ({
+              businessId,
+              userId,
+              action: 'debt.cancel',
+              entity: 'debt',
+              entityId: d.id,
+              metadata: {
+                reason: 'Incluida en el resumen ' + summary.id,
+                amountCents: d.amountCents,
+              },
+            })),
+          });
+          results.push({ ...row, debtId: summary.id });
+        }
+        if (ids.length) {
+          await tx.debt.updateMany({
+            where: { businessId, id: { in: ids } },
+            data: { status: 'CANCELED', canceledAt: new Date() },
+          });
+          await tx.notification.updateMany({
+            where: {
+              businessId,
+              debtId: { in: ids },
+              status: 'QUEUED',
+              template: { in: ['recordatorio_vencimiento', 'saldo_vencido'] },
+            },
+            data: {
+              status: 'SKIPPED',
+              lastError: 'Incluida en el cierre mensual',
+            },
+          });
+        }
+        return { period: input.period, customers: results.length, results };
+      },
+      { timeout: 30000 },
+    );
   }
 
   /** Totales para el panel: lo que se debe y lo vencido, en centavos y cantidad. */
+  async aging(businessId: string) {
+    const { timezone } = await this.prisma.business.findUniqueOrThrow({
+      where: { id: businessId },
+      select: { timezone: true },
+    });
+    const today = todayIn(timezone);
+    const rows = await this.prisma.debt.findMany({
+      where: { businessId, status: { in: [...OPEN_STATUSES] } },
+      orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        customerId: true,
+        concept: true,
+        externalRef: true,
+        dueDate: true,
+        expectedCents: true,
+        paidCents: true,
+        customer: { select: { firstName: true, lastName: true } },
+      },
+    });
+    return rows.map((d) => ({
+      id: d.id,
+      customerId: d.customerId,
+      name: [d.customer.firstName, d.customer.lastName]
+        .filter(Boolean)
+        .join(' '),
+      concept: d.concept,
+      reference: d.externalRef ?? '',
+      due: d.dueDate.toISOString().slice(0, 10),
+      balance: d.expectedCents - d.paidCents,
+      days: Math.max(0, (today.getTime() - d.dueDate.getTime()) / DAY_MS),
+    }));
+  }
+
   async summary(businessId: string) {
     const business = await this.prisma.business.findUniqueOrThrow({
       where: { id: businessId },
@@ -316,6 +470,7 @@ export class DebtsService {
     reason?: string,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Debt" WHERE "businessId"=${businessId} AND id=${id} FOR UPDATE`;
       const debt = await tx.debt.findFirst({ where: { id, businessId } });
       if (!debt) throw new NotFoundException('Deuda inexistente');
       if (debt.status === 'CANCELED') return debt;

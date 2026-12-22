@@ -20,6 +20,7 @@ const select = {
   emailNotificationsEnabled: true,
   remindersEnabled: true,
   reminderOffsets: true,
+  reminderHour: true,
   transferAlias: true,
   ownerWhatsapp: true,
   ownerDigestEnabled: true,
@@ -47,6 +48,8 @@ export class SettingsService {
   }
 
   update(businessId: string, dto: UpdateSettingsDto) {
+    if (dto.remindersEnabled && dto.reminderOffsets?.length === 0)
+      throw new BadRequestException('Elegí al menos un día de aviso o desactivá los recordatorios.');
     if (dto.ownerWhatsapp && !toWhatsAppNumber(dto.ownerWhatsapp))
       throw new BadRequestException(
         'El WhatsApp del dueño no es un número válido',

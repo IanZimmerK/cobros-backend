@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsEmail,
   IsInt,
+  IsIn,
   IsOptional,
   IsString,
   Matches,
@@ -36,6 +37,13 @@ export class CreateCustomerDto {
 
 export class SearchCustomersQuery {
   @IsOptional() @IsString() q?: string;
+  @IsOptional() @IsIn(['all', 'open', 'clear', 'late']) balance?: string;
+  @IsOptional()
+  @Transform(({ value }) => Number(value))
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  offset?: number;
 }
 
 export class UpdateCustomerDto extends PartialType(CreateCustomerDto) {}

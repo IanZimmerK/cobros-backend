@@ -87,6 +87,9 @@ model User {
   id           String       @id @default(uuid())
   email        String       @unique
   passwordHash String
+  sessionVersion Int @default(0)
+  emailVerifiedAt DateTime?
+  accountLinks AccountLink[]
   firstName    String
   lastName     String
   phone        String?
@@ -97,7 +100,19 @@ model User {
   memberships Membership[]
 }
 
+model AccountLink {
+  digest String @id
+  userId String
+  purpose String
+  email String
+  expiresAt DateTime
+  issuedAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, purpose])
+}
+
 model Business {
+  whatsappConnection WhatsAppConnection?
   id                  String           @id @default(uuid())
   name                String
   slug                String           @unique
@@ -124,6 +139,11 @@ model Business {
 
   // Cobranza
   // Días respecto del vencimiento en que sale un recordatorio (negativo: antes).
+  reminderHour Int @default(10)
+  waBudgetCents Int?
+  waMonth String @default("")
+  waCount Int @default(0)
+  waSpendMillis Int @default(0)
   reminderOffsets    Int[]   @default([-3, 0, 3, 7])
   // Alias o CBU/CVU que se informa en los recordatorios.
   transferAlias      String?
@@ -482,6 +502,10 @@ enum DebtSource {
 // Lo que un cliente le debe al negocio. vencida = dueDate pasado y no pagada
 // (se calcula, no se guarda).
 model Debt {
+  installmentPlanId String?
+  installmentNumber Int?
+  installmentCount Int?
+  @@unique([installmentPlanId, installmentNumber])
   id            String     @id @default(uuid())
   businessId    String
   customerId    String
@@ -658,4 +682,16 @@ model Receipt {
   @@index([businessId, status, createdAt])
   @@index([businessId, normalizedCode])
   @@index([paymentId])
+}
+
+model WhatsAppConnection {
+ businessId String @id
+ business Business @relation(fields:[businessId],references:[id],onDelete:Cascade)
+ phoneId String @unique
+ wabaId String
+ displayPhone String
+ tokenEnc String
+ templateStates Json @default("{}")
+ templates String[]
+ connectedAt DateTime @default(now())
 }

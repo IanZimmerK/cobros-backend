@@ -11,9 +11,13 @@ export default function globalSetup() {
       'Definí E2E_DATABASE_URL con una base de Postgres vacía para las pruebas E2E',
     );
   const env = { ...process.env, DATABASE_URL: url };
-  execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
+  const cli = require.resolve('../node_modules/prisma/build/index.js');
+  execFileSync(process.execPath, [cli, 'migrate', 'deploy'], {
     env,
     stdio: 'inherit',
   });
-  execFileSync('npx', ['prisma', 'db', 'seed'], { env, stdio: 'inherit' });
+  execFileSync(process.execPath, [cli, 'db', 'seed'], {
+    env,
+    stdio: 'inherit',
+  });
 }

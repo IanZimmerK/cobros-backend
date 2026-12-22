@@ -23,7 +23,7 @@ const plans = [
   },
   {
     code: 'pro',
-    whatsappAddonPriceCents: 1500000,
+    whatsappAddonPriceCents: null,
     description: 'Cobros de Mercado Pago imputados solos y recordatorios.',
     highlights: [
       'Conexión con Mercado Pago',
@@ -36,7 +36,7 @@ const plans = [
     monthlyPriceCents: 3000000,
     yearlyPriceCents: 30000000,
     maxMembers: 5,
-    features: ['online_payments', 'reminders'],
+    features: ['online_payments', 'reminders', 'whatsapp'],
   },
   {
     code: 'business',

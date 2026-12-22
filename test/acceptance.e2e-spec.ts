@@ -21,6 +21,99 @@ describe('Criterios de aceptación de la base', () => {
     await app.close();
   });
 
+  it('cotiza y cobra módulos sin aceptar precios ni códigos de otro negocio', async () => {
+    const selection = { members: 3, modules: ['mercadopago'] };
+    const quote = await http()
+      .post('/api/plans/quote')
+      .send(selection)
+      .expect(200);
+    expect(quote.body).toMatchObject({
+      monthlyPriceCents: 2500000,
+      maxMembers: 3,
+      features: ['online_payments'],
+    });
+    await http()
+      .post('/api/plans/quote')
+      .send({ ...selection, modules: ['batch'] })
+      .expect(400);
+    await http()
+      .post('/api/plans/quote')
+      .send({ ...selection, cents: 1 })
+      .expect(400);
+    const details = {
+      email: 'flex' + Date.now() + '@test.com',
+      firstName: 'Ana',
+      lastName: 'Test',
+      businessName: 'Flex test',
+      password: 'test123456',
+      phone: '123456789',
+      address: 'Centro',
+      category: 'RETAIL',
+      transferAlias: 'tienda.mp',
+      selection,
+      planCode: quote.body.code as string,
+    };
+    await http()
+      .post('/api/auth/register')
+      .send({ ...details, selection: { members: 1, modules: [] } })
+      .expect(409);
+    const r = await http().post('/api/auth/register').send(details).expect(201);
+    const business = r.body.user.memberships[0].business as {
+      id: string;
+      phone: string;
+    };
+    expect(business.phone).toBe(details.phone);
+    const path = '/api/businesses/' + business.id + '/subscription';
+    const auth = { Authorization: 'Bearer ' + String(r.body.accessToken) };
+    const info = await http().get(path).set(auth).expect(200);
+    expect(info.body.amountCents).toBe(2500000);
+    const other = await createBusiness(http, 'starter');
+    await http()
+      .post(other.base + '/subscription/checkout')
+      .set(other.auth)
+      .send({ planCode: details.planCode })
+      .expect(400);
+    const co = await http()
+      .post(path + '/checkout')
+      .set(auth)
+      .send({ planCode: details.planCode })
+      .expect(201);
+    const id = (co.body.checkoutUrl as string).split('/').pop()!;
+    await http()
+      .post('/api/dev/billing/checkouts/' + id + '/authorize')
+      .send({ result: 'approved' })
+      .expect(200);
+    await sleep(300);
+    await http()
+      .post('/api/dev/billing/subscriptions/' + id + '/charge')
+      .send({ result: 'approved' })
+      .expect(200);
+    await sleep(300);
+    const paid = await http().get(path).set(auth);
+    expect(paid.body.status).toBe('active');
+    expect(paid.body.invoices[0].amountCents).toBe(2500000);
+    const next = { members: 2, modules: ['whatsapp'] };
+    const lower = await http().post('/api/plans/quote').send(next).expect(200);
+    await http()
+      .post(path + '/change-plan')
+      .set(auth)
+      .send({ selection: next, planCode: lower.body.code })
+      .expect(200);
+    expect((await http().get(path).set(auth)).body.plan.features).toEqual([
+      'online_payments',
+    ]);
+    await http()
+      .post('/api/dev/billing/subscriptions/' + id + '/charge')
+      .send({ result: 'approved' })
+      .expect(200);
+    await sleep(300);
+    const after = await http().get(path).set(auth);
+    expect(after.body.amountCents).toBe(2300000);
+    expect(after.body.plan.features).toEqual(['whatsapp', 'reminders']);
+    expect(JSON.stringify((await http().get('/api/plans')).body)).not.toContain(
+      'flex-',
+    );
+  });
   /** Conecta Mercado Pago (simulado) con la cuenta indicada. */
   async function connectMercadoPago(b: TestBusiness, account: string) {
     const start = await http()
@@ -74,6 +167,82 @@ describe('Criterios de aceptación de la base', () => {
       starter = await createBusiness(http, 'starter');
     });
 
+    it('la prueba conserva su plan hasta el primer pago y una baja espera la renovación', async () => {
+      const b = await createBusiness(http, 'starter');
+      const path = b.base + '/subscription';
+      const summary = async () =>
+        (await http().get(path).set(b.auth).expect(200)).body as {
+          plan: { code: string };
+          scheduledPlan: { code: string } | null;
+          status: string;
+        };
+      const change = (planCode: string) =>
+        http()
+          .post(path + '/change-plan')
+          .set(b.auth)
+          .send({ planCode });
+      await change('business').expect(402);
+      const co = await http()
+        .post(path + '/checkout')
+        .set(b.auth)
+        .send({ planCode: 'business' })
+        .expect(201);
+      const id = (co.body.checkoutUrl as string).split('/').pop()!;
+      await http()
+        .post('/api/dev/billing/checkouts/' + id + '/authorize')
+        .send({ result: 'approved' })
+        .expect(200);
+      await sleep(300);
+      expect(await summary()).toMatchObject({
+        status: 'trialing',
+        plan: { code: 'starter' },
+        scheduledPlan: { code: 'business' },
+      });
+      await http()
+        .post(b.base + '/integrations/mercadopago/connect')
+        .set(b.auth)
+        .expect(403);
+      await change('pro').expect(409);
+      await http()
+        .post(path + '/checkout')
+        .set(b.auth)
+        .send({ planCode: 'pro' })
+        .expect(409);
+      const charge = async (result: string) => {
+        await http()
+          .post('/api/dev/billing/subscriptions/' + id + '/charge')
+          .send({ result })
+          .expect(200);
+        await sleep(300);
+      };
+      await charge('rejected');
+      expect((await summary()).plan.code).toBe('starter');
+      await charge('approved');
+      expect(await summary()).toMatchObject({
+        status: 'active',
+        plan: { code: 'business' },
+        scheduledPlan: null,
+      });
+      await connectMercadoPago(b, 'plan-test-account');
+      await change('starter').expect(200);
+      expect(await summary()).toMatchObject({
+        plan: { code: 'business' },
+        scheduledPlan: { code: 'starter' },
+      });
+      await change('business').expect(200);
+      expect((await summary()).scheduledPlan).toBeNull();
+      await change('starter').expect(200);
+      await charge('approved');
+      expect(await summary()).toMatchObject({
+        plan: { code: 'starter' },
+        scheduledPlan: null,
+      });
+      await http()
+        .post(b.base + '/integrations/mercadopago/sync')
+        .set(b.auth)
+        .expect(403);
+      await change('business').expect(402);
+    });
     it('Starter no puede conectar Mercado Pago', async () => {
       expect(
         (
@@ -262,7 +431,7 @@ describe('Criterios de aceptación de la base', () => {
 
     it('WhatsApp: incluido desde Business y adicional en Starter/Pro', async () => {
       const admin = await createBusiness(http, 'starter');
-      const shop = await createBusiness(http, 'pro');
+      const shop = await createBusiness(http, 'starter');
       await db.user.update({
         where: { email: admin.email },
         data: { platformRole: 'SUPER_ADMIN' },
@@ -274,8 +443,8 @@ describe('Criterios de aceptación de la base', () => {
       }[];
       const byCode = Object.fromEntries(plans.map((p) => [p.code, p]));
       expect(byCode.business.features).toContain('whatsapp');
-      expect(byCode.pro.features).not.toContain('whatsapp');
-      expect(byCode.pro.whatsappAddonPriceCents).toBe(1500000);
+      expect(byCode.pro.features).toContain('whatsapp');
+      expect(byCode.pro.whatsappAddonPriceCents).toBeNull();
 
       const on = await http()
         .post(`/api/admin/businesses/${shop.id}/subscription/whatsapp`)

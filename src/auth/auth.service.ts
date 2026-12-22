@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
@@ -10,10 +9,7 @@ import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { RESERVED_SLUGS, slugify } from '../common/slug';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  isSelfServe,
-  SubscriptionsService,
-} from '../subscriptions/subscriptions.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { JwtPayload } from './jwt-payload';
@@ -37,13 +33,10 @@ export class AuthService {
     if (await this.prisma.user.findUnique({ where: { email } })) {
       throw new ConflictException('El email ya está registrado');
     }
-    const plan = await this.prisma.subscriptionPlan.findUnique({
-      where: { code: dto.planCode ?? 'starter' },
-    });
-    if (!plan || !isSelfServe(plan)) {
-      throw new BadRequestException('Plan inexistente');
-    }
-
+    const plan = await this.subscriptions.resolvePlan(
+      dto.planCode ?? 'starter',
+      dto.selection,
+    );
     const slug = await this.uniqueSlug(dto.businessName);
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
@@ -61,6 +54,21 @@ export class AuthService {
           name: dto.businessName,
           slug,
           category: dto.category,
+          categoryConfirmedAt: dto.category ? new Date() : undefined,
+          phone: dto.phone?.trim() || null,
+          address: dto.address?.trim() || null,
+          transferAlias: dto.transferAlias || null,
+          ...(dto.selection && {
+            remindersEnabled:
+              dto.selection.modules.includes('whatsapp') &&
+              !!dto.reminderSchedule,
+            reminderOffsets:
+              dto.reminderSchedule === 'due'
+                ? [0]
+                : dto.reminderSchedule === 'before'
+                  ? [-3, 0]
+                  : [-3, 0, 3, 7],
+          }),
           members: { create: { userId: user.id, role: MemberRole.OWNER } },
           subscription: {
             create: {
@@ -132,6 +140,7 @@ export class AuthService {
   private async session(user: User) {
     const payload: JwtPayload = {
       sub: user.id,
+      version: user.sessionVersion,
       email: user.email,
       platformRole: user.platformRole,
     };
@@ -143,7 +152,7 @@ export class AuthService {
 
   private publicUser<T extends User>(user: T) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { passwordHash, ...rest } = user;
+    const { passwordHash, sessionVersion, ...rest } = user;
     return rest;
   }
 }

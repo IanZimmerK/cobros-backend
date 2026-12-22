@@ -1,3 +1,4 @@
+import { lowerPlan } from '../subscriptions/modules';
 import { frontendUrl } from '../config/frontend-url';
 import {
   BadRequestException,
@@ -16,10 +17,7 @@ import {
   exceededLimits,
   PlanLimitsService,
 } from '../subscriptions/plan-limits.service';
-import {
-  isSelfServe,
-  SubscriptionsService,
-} from '../subscriptions/subscriptions.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { CreateCheckoutDto } from './dto/checkout.dto';
 import { addCycle, periodStartFor } from './periods';
 import {
@@ -73,15 +71,19 @@ export class BillingService {
     dto: CreateCheckoutDto,
   ) {
     const sub = await this.subscriptions.current(businessId);
-    const plan = await this.prisma.subscriptionPlan.findFirst({
-      where: { code: dto.planCode, active: true },
-    });
-    if (!plan) throw new NotFoundException('Plan inexistente');
-    if (!isSelfServe(plan)) {
-      throw new BadRequestException(
-        `El plan ${plan.name} se contrata con nuestro equipo comercial.`,
-      );
+    if (['trialing', 'active'].includes(sub.status)) {
+      if (sub.cancelAtPeriodEnd)
+        throw new ConflictException('Primero elegí Mantener mi suscripción.');
+      if (sub.scheduledPlanId)
+        throw new ConflictException(
+          'Deshacé el cambio programado antes de iniciar otro pago.',
+        );
     }
+    const plan = await this.subscriptions.resolvePlan(
+      dto.planCode,
+      dto.selection,
+      sub.plan.code,
+    );
     const exceeded = exceededLimits(await this.limits.usage(businessId), plan);
     if (exceeded.length) {
       throw new ConflictException(
@@ -95,7 +97,10 @@ export class BillingService {
     if (sub.status === 'trialing' && sub.trialEndsAt && sub.trialEndsAt > now) {
       startsAt = sub.trialEndsAt; // se cobra al terminar la prueba
     } else if (sub.status === 'active') {
-      if (plan.tier < sub.plan.tier) {
+      if (
+        plan.id !== sub.planId &&
+        lowerPlan(sub.plan, plan, cycle === 'YEARLY')
+      ) {
         throw new BadRequestException(
           'Para bajar de plan usá "Cambiar plan": se aplica al renovar.',
         );
@@ -266,10 +271,12 @@ export class BillingService {
       const isMandate = sub.providerSubscriptionId === providerSubscriptionId;
 
       if (remote.status === 'authorized' && checkout.status === 'PENDING') {
-        await tx.subscriptionCheckout.update({
-          where: { id: checkout.id },
+        const claimed = await tx.subscriptionCheckout.updateMany({
+          where: { id: checkout.id, status: 'PENDING' },
           data: { status: 'AUTHORIZED' },
         });
+        if (!claimed.count) return;
+
         await tx.billingEvent.create({
           data: {
             subscriptionId: sub.id,
@@ -293,9 +300,9 @@ export class BillingService {
               providerSubscriptionId,
               billingProvider: checkout.provider,
               cancelAtPeriodEnd: false,
-              // En prueba el cambio de plan es libre: queda el plan elegido al suscribirse.
               ...(sub.status === 'trialing' && {
-                planId: checkout.planId,
+                scheduledPlanId:
+                  checkout.planId === sub.planId ? null : checkout.planId,
                 billingCycle: checkout.billingCycle,
               }),
             },
@@ -304,7 +311,7 @@ export class BillingService {
             await tx.billingEvent.create({
               data: {
                 subscriptionId: sub.id,
-                type: 'plan_changed',
+                type: 'plan_scheduled',
                 metadata: { from: sub.plan.code, to: checkout.plan.code },
               },
             });
@@ -363,11 +370,41 @@ export class BillingService {
       }
 
       if (status === 'PAID') {
+        const live = await tx.subscriptionCheckout.findUniqueOrThrow({
+          where: { id: checkout.id },
+        });
+        if (
+          ['EXPIRED', 'CANCELED'].includes(live.status) &&
+          sub.providerSubscriptionId !== payment.subscriptionId
+        )
+          throw new ConflictException(
+            'Pago de una autorización reemplazada. Requiere conciliación.',
+          );
+        if (payment.currency !== checkout.currency)
+          throw new ConflictException(
+            'La moneda no coincide con la autorización.',
+          );
+
         const isNewMandate =
           sub.providerSubscriptionId !== payment.subscriptionId;
         const planId = isNewMandate
           ? checkout.planId
           : (sub.scheduledPlanId ?? sub.planId);
+        if (planId !== sub.planId) {
+          const expected = isNewMandate
+            ? checkout.amountCents
+            : chargeAmount(
+                await tx.subscriptionPlan.findUniqueOrThrow({
+                  where: { id: planId },
+                }),
+                checkout.billingCycle,
+                sub.whatsappAddon,
+              );
+          if (payment.amountCents !== expected)
+            throw new ConflictException(
+              'El importe cobrado no corresponde al cambio de plan.',
+            );
+        }
         const start = periodStartFor({
           renewal:
             !isNewMandate &&

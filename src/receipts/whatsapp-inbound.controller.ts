@@ -1,3 +1,4 @@
+import { BusinessWhatsApp } from '../notifications/whatsapp-business';
 import {
   Body,
   Controller,
@@ -19,6 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReceiptsService } from './receipts.service';
 import {
   inboundFiles,
+  CloudApiWhatsAppMedia,
   validMetaSignature,
   WHATSAPP_MEDIA,
   type InboundFile,
@@ -26,9 +28,7 @@ import {
 } from './whatsapp-inbound';
 
 /**
- * Mensajes que los clientes le mandan al número de WhatsApp de la plataforma.
- * Las imágenes y PDF se toman como comprobantes del negocio que le escribió
- * por última vez a ese número (el recordatorio al que está respondiendo).
+ * En Cloud se identifica al negocio por el número receptor.
  * WHATSAPP_VERIFY_TOKEN (alta del webhook) y WHATSAPP_APP_SECRET (firma).
  */
 @Controller('webhooks/whatsapp')
@@ -36,6 +36,7 @@ export class WhatsAppInboundController {
   private readonly logger = new Logger(WhatsAppInboundController.name);
 
   constructor(
+    private readonly wa: BusinessWhatsApp,
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly receipts: ReceiptsService,
@@ -77,6 +78,9 @@ export class WhatsAppInboundController {
   }
 
   private async handle(file: InboundFile) {
+    const cloud = this.config.get('WHATSAPP_PROVIDER') === 'cloud';
+    const account = await this.wa.inbound(file.phoneId);
+    if (cloud && !account) return;
     // Meta reintenta avisos: cada mensaje se procesa una sola vez.
     try {
       await this.prisma.webhookEvent.create({
@@ -99,6 +103,7 @@ export class WhatsAppInboundController {
     const phone = toWhatsAppNumber(file.from) ?? file.from;
     const last = await this.prisma.notification.findFirst({
       where: {
+        ...(account ? { businessId: account.businessId } : {}),
         channel: 'WHATSAPP',
         recipient: phone,
         status: { in: ['SENT', 'QUEUED'] },
@@ -112,7 +117,9 @@ export class WhatsAppInboundController {
       );
       return;
     }
-    const { data, mimeType } = await this.media.download(file.mediaId);
+    const { data, mimeType } = await (
+      account ? new CloudApiWhatsAppMedia(account.token) : this.media
+    ).download(file.mediaId);
     await this.receipts.create(last.businessId, {
       source: 'WHATSAPP',
       data,
