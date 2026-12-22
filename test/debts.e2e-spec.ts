@@ -47,13 +47,16 @@ describe('Deudas y monto único', () => {
   });
 
   it('el vencimiento sale del plazo habitual del cliente', async () => {
+    // Fechas relativas a hoy: la deuda no tiene que quedar vencida con el tiempo.
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
     const res = await create({
       customerId,
       concept: 'Pedido',
       amountCents: 123_456,
-      issuedAt: '2026-12-01',
+      issuedAt: day(0),
     }).expect(201);
-    expect(res.body.dueDate.slice(0, 10)).toBe('2026-12-16');
+    expect(res.body.dueDate.slice(0, 10)).toBe(day(15));
     expect(res.body.expectedCents).toBe(123_456);
   });
 
