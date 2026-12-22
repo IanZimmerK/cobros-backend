@@ -154,6 +154,20 @@ export class PaymentsService {
     businessId: string,
     providerPaymentId: string,
   ): Promise<boolean> {
+    // Tras una baja siguen entrando ajustes y devoluciones de pagos ya registrados.
+    if (!(await this.connections.canImport(businessId))) {
+      const known = await this.prisma.payment.findUnique({
+        where: {
+          businessId_source_providerPaymentId: {
+            businessId,
+            source: 'MERCADOPAGO',
+            providerPaymentId,
+          },
+        },
+        select: { id: true },
+      });
+      if (!known) return false;
+    }
     const accountUserId = await this.accountUserId(businessId);
     let payment;
     try {
@@ -178,6 +192,7 @@ export class PaymentsService {
 
   /** Trae los pagos recientes de la cuenta (respaldo de los avisos). Devuelve cuántos ingresos nuevos registró. */
   async syncRecent(businessId: string): Promise<number> {
+    if (!(await this.connections.canImport(businessId))) return 0;
     const accountUserId = await this.accountUserId(businessId);
     let payments;
     try {

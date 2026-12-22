@@ -1,0 +1,5 @@
+CREATE TABLE "WhatsAppConnection" (
+ "businessId" TEXT PRIMARY KEY REFERENCES "Business"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+ "phoneId" TEXT NOT NULL UNIQUE, "wabaId" TEXT NOT NULL, "displayPhone" TEXT NOT NULL,
+ "tokenEnc" TEXT NOT NULL, "templates" TEXT[] NOT NULL, "connectedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

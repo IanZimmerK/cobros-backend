@@ -48,7 +48,8 @@ export class CollectionsController {
     return this.prisma.payment.findMany({
       where: {
         businessId: t.businessId,
-        ...(q.status && { matchStatus: q.status }),
+        matchStatus:
+          q.queue === 'review' ? { in: ['UNMATCHED', 'PARTIAL'] } : q.status,
         ...(q.customerId && { customerId: q.customerId }),
       },
       include: {
@@ -149,6 +150,7 @@ export class CollectionsController {
     @Body() dto: ManualPaymentDto,
   ) {
     return this.reconciliation.createManualPayment(t.businessId, user.sub, {
+      requestId: dto.requestId,
       amountCents: dto.amountCents,
       receivedAt: dto.receivedAt ? new Date(dto.receivedAt) : undefined,
       customerId: dto.customerId,

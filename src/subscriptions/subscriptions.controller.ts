@@ -1,3 +1,4 @@
+import { SelectionDto } from './modules';
 import {
   Body,
   Controller,
@@ -21,6 +22,11 @@ import { SubscriptionsService } from './subscriptions.service';
 export class SubscriptionsController {
   constructor(private readonly subscriptions: SubscriptionsService) {}
 
+  @Post('plans/quote')
+  @HttpCode(200)
+  quote(@Body() selection: SelectionDto) {
+    return this.subscriptions.quote(selection);
+  }
   @Get('plans')
   plans() {
     return this.subscriptions.listPlans();

@@ -16,19 +16,26 @@ Consejos para que Meta no las pase a "Marketing" (que cuesta más del doble):
 | `aviso_pago_duenio` | Entró un pago de {{1}} por ${{2}}. Se imputó a: {{3}}. Podés ver el detalle en el panel. | Almacén Don José · 50.000,01 · Pedido semanal |
 | `alerta_comprobante` | Atención: el comprobante que mandó {{1}} por ${{2}} {{3}}. Revisalo en el panel antes de entregar mercadería. | Almacén Don José · 50.000,01 · no coincide con ningún pago de tu cuenta |
 
-El resumen diario al dueño ya no va por WhatsApp sino por email (Meta lo clasificaba como marketing), así que `resumen_diario_duenio` no hace falta. Si ya está cargada en Meta, no molesta.
+El resumen diario al dueño va por email (Meta lo clasificaba como marketing), así que `resumen_diario_duenio` no se usa. Si ya está cargada en Meta, no molesta.
 
-## Tope mensual
+## Quién pone el número: `WHATSAPP_MODE`
 
-Cada plan tiene un tope de mensajes de WhatsApp por mes (`SubscriptionPlan.whatsappMonthlyLimit`, null = sin tope): Starter 300 y Pro 600 si contratan el adicional, Business 1500, Enterprise sin tope. Durante la prueba gratis (14 días) todos los planes tienen todas las funciones y un cupo de 100 WhatsApp para toda la prueba. Al llegar al tope los envíos quedan como "No enviado" con el motivo, y se ve el uso en "Mi plan".
-
-## Variables de entorno
+**`plataforma` (por defecto).** Un solo número de Saldix para todos los negocios. Los mensajes dicen de qué negocio vienen, y Meta le cobra a Saldix. Los comprobantes que mandan los clientes se asignan al negocio que les mandó el último aviso.
 
 ```
 WHATSAPP_PROVIDER=cloud
+WHATSAPP_MODE=plataforma
 WHATSAPP_TOKEN=...            # token permanente del usuario del sistema
 WHATSAPP_PHONE_NUMBER_ID=...  # id del número (no el número)
 WHATSAPP_LANGUAGE=es_AR
+WHATSAPP_APP_SECRET=...       # firma del webhook
+WHATSAPP_VERIFY_TOKEN=...
 ```
 
-Sin `WHATSAPP_PROVIDER=cloud` los mensajes no salen: quedan en el historial de notificaciones como enviados (modo log).
+**`comercio`.** Cada titular vincula su propio número en Configuración con Embedded Signup, y Meta le cobra a cada negocio. Requiere que Saldix esté aprobado por Meta como Tech Provider (verificación del negocio y revisión de la app). Además del webhook, se usan `WHATSAPP_APP_ID`, `WHATSAPP_CONFIG_ID`, `WHATSAPP_APP_SECRET` y `TOKEN_ENCRYPTION_KEY` (32 bytes en base64, estable y respaldada por separado; no reemplazarla si ya cifra otras conexiones). Solo se habilitan las plantillas APPROVED de categoría UTILITY cuyo cuerpo coincide con el proyecto. Al desconectar se borra el token local y se cancelan los avisos en cola; el acceso en Meta se revoca aparte.
+
+Sin `WHATSAPP_PROVIDER=cloud` los mensajes no salen: quedan en el historial como enviados (modo log). "Recordar" también prepara un borrador para mandar a mano por `wa.me`, sin pasar por Meta.
+
+## Tope de mensajes
+
+En modo plataforma los mensajes los paga Saldix, así que cada plan con WhatsApp tiene un tope por mes (`SubscriptionPlan.whatsappMonthlyLimit`, null = sin tope): Pro 600, Business 1500, Enterprise sin tope, y el módulo "WhatsApp automático" de Flex `MODULE_WHATSAPP_MONTHLY_LIMIT` (300 por defecto). En la prueba gratis, si eligió WhatsApp, tiene 100 mensajes para toda la prueba. Al llegar al tope los envíos quedan como "No enviado" con el motivo, y el uso se ve en "Mi plan". En modo comercio, además, cada negocio puede fijar su presupuesto mensual estimado.

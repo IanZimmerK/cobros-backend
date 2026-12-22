@@ -11,6 +11,7 @@ export interface EmailMessage {
 }
 
 export interface WhatsAppMessage {
+  businessId?: string;
   /** Número en formato internacional sin "+", p. ej. 5491155550000. */
   to: string;
   /** Plantilla aprobada en WhatsApp Business (los mensajes iniciados por la empresa la requieren). */
@@ -23,6 +24,7 @@ export interface EmailSender {
 }
 
 export interface WhatsAppSender {
+  ready?(businessId: string, template?: string): Promise<boolean>;
   send(msg: WhatsAppMessage): Promise<{ messageId: string }>;
 }
 
@@ -111,6 +113,7 @@ export function withoutArgentineNine(to: string) {
  * WhatsApp Business Platform (Cloud API). Validar en la cuenta de Meta la
  * plantilla aprobada, el idioma y los parámetros antes de producción.
  */
+export class MetaRejected extends Error {}
 export class CloudApiWhatsAppSender implements WhatsAppSender {
   constructor(
     private readonly token: string,
@@ -124,7 +127,7 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
     if (!result.ok && result.body?.error?.code === NOT_ALLOWED_RECIPIENT && alt)
       result = await this.post(alt, msg);
     if (!result.ok)
-      throw new Error(describeMetaError(result.status, result.body));
+      throw new MetaRejected(describeMetaError(result.status, result.body));
     const body = result.body;
     return { messageId: body?.messages?.[0]?.id ?? 'sin-id' };
   }
@@ -138,6 +141,7 @@ export class CloudApiWhatsAppSender implements WhatsAppSender {
           Authorization: `Bearer ${this.token}`,
           'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           messaging_product: 'whatsapp',
           to,

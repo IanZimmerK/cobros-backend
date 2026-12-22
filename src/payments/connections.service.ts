@@ -69,6 +69,8 @@ export class ConnectionsService {
         'El enlace de autorización venció. Volvé a intentarlo.',
       );
     }
+    if (!(await this.canImport(saved.businessId)))
+      throw new BadRequestException('El plan actual no incluye Mercado Pago.');
     const tokens = await this.provider.exchangeCode(code, this.redirectUri);
     await this.save(saved.businessId, tokens, {
       connectedById: saved.userId,
@@ -110,6 +112,17 @@ export class ConnectionsService {
     return this.status(businessId);
   }
 
+  async canImport(businessId: string) {
+    const sub = await this.prisma.businessSubscription.findUnique({
+      where: { businessId },
+      select: { status: true, plan: { select: { features: true } } },
+    });
+    return (
+      !!sub &&
+      !['suspended', 'canceled'].includes(sub.status) &&
+      sub.plan.features.includes('online_payments')
+    );
+  }
   async isConnected(businessId: string) {
     const c = await this.prisma.merchantPaymentConnection.findUnique({
       where: { businessId },

@@ -49,6 +49,12 @@ export class AdminService {
       failedWebhooks,
       failedNotifications,
       brokenConnections,
+      completedTrials,
+      convertedTrials,
+      cancellations,
+      activated,
+      whatsappSent,
+      receiptsRead,
     ] = await Promise.all([
       this.prisma.businessSubscription.groupBy({
         by: ['status'],
@@ -58,7 +64,17 @@ export class AdminService {
         where: { status: 'active' },
         select: {
           billingCycle: true,
-          plan: { select: { monthlyPriceCents: true, yearlyPriceCents: true } },
+          whatsappAddon: true,
+          plan: {
+            select: {
+              code: true,
+              name: true,
+              monthlyPriceCents: true,
+              yearlyPriceCents: true,
+              features: true,
+              whatsappAddonPriceCents: true,
+            },
+          },
         },
       }),
       this.prisma.businessSubscription.count({
@@ -79,16 +95,51 @@ export class AdminService {
       this.prisma.merchantPaymentConnection.count({
         where: { status: 'ERROR' },
       }),
+      this.prisma.businessSubscription.count({
+        where: { trialEndsAt: { lte: now } },
+      }),
+      this.prisma.businessSubscription.count({
+        where: {
+          trialEndsAt: { lte: now },
+          invoices: { some: { status: 'PAID' } },
+        },
+      }),
+      this.prisma.businessSubscription.count({
+        where: { status: 'canceled', canceledAt: { gte: monthAgo } },
+      }),
+      this.prisma.business.count({
+        where: { createdAt: { gte: monthAgo }, debts: { some: {} } },
+      }),
+      this.prisma.notification.count({
+        where: {
+          status: 'SENT',
+          channel: 'WHATSAPP',
+          createdAt: { gte: monthAgo },
+        },
+      }),
+      this.prisma.receipt.count({ where: { createdAt: { gte: monthAgo } } }),
     ]);
     // MRR: suscripciones activas normalizadas a un mes (las anuales /12).
-    const mrrCents = activeSubs.reduce(
-      (t, s) =>
-        t +
-        (s.billingCycle === 'YEARLY'
-          ? Math.round(s.plan.yearlyPriceCents / 12)
-          : s.plan.monthlyPriceCents),
-      0,
-    );
+    const byPlan = new Map<
+      string,
+      { name: string; active: number; mrrCents: number }
+    >();
+    let mrrCents = 0;
+    for (const sub of activeSubs) {
+      const cents = Math.round(
+        chargeAmount(sub.plan, sub.billingCycle, sub.whatsappAddon) /
+          (sub.billingCycle === 'YEARLY' ? 12 : 1),
+      );
+      const row = byPlan.get(sub.plan.code) ?? {
+        name: sub.plan.name,
+        active: 0,
+        mrrCents: 0,
+      };
+      row.active++;
+      row.mrrCents += cents;
+      mrrCents += cents;
+      byPlan.set(sub.plan.code, row);
+    }
     const inv = (status: string) => invoices.find((i) => i.status === status);
     return {
       businesses: {
@@ -98,6 +149,15 @@ export class AdminService {
         trialsEndingIn7Days: trialsEnding,
       },
       mrrCents,
+      metrics: {
+        completedTrials,
+        convertedTrials,
+        cancellations,
+        activated,
+        whatsappSent,
+        receiptsRead,
+        plans: [...byPlan.values()],
+      },
       invoicesLast30Days: {
         paidCents: inv('PAID')?._sum.amountCents ?? 0,
         paidCount: inv('PAID')?._count ?? 0,
@@ -311,6 +371,8 @@ export class AdminService {
       where: { code: dto.planCode, active: true },
     });
     if (!plan) throw new NotFoundException('Plan inexistente');
+    if (plan.code.startsWith('flex-'))
+      throw new BadRequestException('Usá el configurador de módulos.');
     if (plan.id === sub.planId) {
       throw new BadRequestException('La empresa ya está en ese plan');
     }
@@ -350,7 +412,10 @@ export class AdminService {
   /** Todos los planes (también los inactivos) con cuántas empresas los usan. */
   async plans() {
     const [plans, counts] = await Promise.all([
-      this.prisma.subscriptionPlan.findMany({ orderBy: { tier: 'asc' } }),
+      this.prisma.subscriptionPlan.findMany({
+        where: { NOT: { code: { startsWith: 'flex-' } } },
+        orderBy: { tier: 'asc' },
+      }),
       this.prisma.businessSubscription.groupBy({
         by: ['planId'],
         where: { status: { in: ['trialing', 'active', 'past_due'] } },
@@ -372,6 +437,8 @@ export class AdminService {
       where: { code },
     });
     if (!plan) throw new NotFoundException('Plan inexistente');
+    if (code.startsWith('flex-'))
+      throw new BadRequestException('Las cotizaciones no son editables.');
     const { reason, updateDebits, ...data } = dto;
     const next = { ...plan, ...data };
     if (next.monthlyPriceCents > 0 && next.yearlyPriceCents <= 0) {

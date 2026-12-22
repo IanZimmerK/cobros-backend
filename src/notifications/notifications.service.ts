@@ -1,3 +1,7 @@
+import { BudgetExceeded } from './whatsapp-controls';
+import { hasWhatsApp } from '../billing/pricing';
+import { toWhatsAppNumber } from './templates';
+import { money } from '../reminders/templates';
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { NotificationStatus, Prisma } from '@prisma/client';
@@ -34,6 +38,20 @@ export class NotificationsService {
     @Inject(WHATSAPP_SENDER) private readonly whatsapp: WhatsAppSender,
   ) {}
 
+  async allowsWhatsApp(businessId: string, template?: string) {
+    const sub = await this.prisma.businessSubscription.findUnique({
+      where: { businessId },
+      include: { plan: true },
+    });
+    return (
+      !!sub &&
+      !['suspended', 'canceled'].includes(sub.status) &&
+      hasWhatsApp(sub.plan, sub.whatsappAddon) &&
+      (!this.whatsapp.ready ||
+        (await this.whatsapp.ready(businessId, template)))
+    );
+  }
+
   /**
    * Encola un aviso. Si ya existe uno con el mismo dedupeKey no hace nada
    * (así un recordatorio o un recibo nunca sale dos veces).
@@ -66,7 +84,7 @@ export class NotificationsService {
       ],
       skipDuplicates: true,
     });
-    return count > 0;
+    return !!data.recipient && count > 0;
   }
 
   /** Corta los recordatorios pendientes de una deuda (se pagó, se anuló o se pausó). */
@@ -121,25 +139,25 @@ export class NotificationsService {
         data: { status: 'SENDING', attempts: { increment: 1 } },
       });
       if (!count) continue; // lo tomó otro worker
-      const stale = await this.staleReason(n);
-      if (stale) {
-        await this.finish(n.id, 'SKIPPED', { lastError: stale });
-        continue;
-      }
       let quota: WhatsAppQuota | undefined;
-      if (n.channel === 'WHATSAPP') {
-        quota = quotas.get(n.businessId);
-        if (!quota) {
-          quota = await whatsappQuota(this.prisma, n.businessId, now);
-          quotas.set(n.businessId, quota);
-        }
-        const blocked = quotaBlock(quota);
-        if (blocked) {
-          await this.finish(n.id, 'SKIPPED', { lastError: blocked });
+      try {
+        const stale = await this.staleReason(n);
+        if (stale) {
+          await this.finish(n.id, 'SKIPPED', { lastError: stale });
           continue;
         }
-      }
-      try {
+        if (n.channel === 'WHATSAPP') {
+          quota = quotas.get(n.businessId);
+          if (!quota) {
+            quota = await whatsappQuota(this.prisma, n.businessId, now);
+            quotas.set(n.businessId, quota);
+          }
+          const blocked = quotaBlock(quota);
+          if (blocked) {
+            await this.finish(n.id, 'SKIPPED', { lastError: blocked });
+            continue;
+          }
+        }
         const { messageId } =
           n.channel === 'EMAIL'
             ? await this.email.send({
@@ -148,6 +166,7 @@ export class NotificationsService {
                 text: n.body,
               })
             : await this.whatsapp.send({
+                businessId: n.businessId,
                 to: n.recipient!,
                 // El nombre de la plantilla aprobada en Meta es el template del aviso.
                 template: n.template,
@@ -160,6 +179,10 @@ export class NotificationsService {
         if (quota) quota.used++;
         sent++;
       } catch (e) {
+        if (e instanceof BudgetExceeded) {
+          await this.finish(n.id, 'SKIPPED', { lastError: e.message });
+          continue;
+        }
         const attempts = n.attempts + 1;
         const message = (e as Error).message.slice(0, 300);
         this.logger.warn(
@@ -180,23 +203,50 @@ export class NotificationsService {
 
   /** Un recordatorio no sale si la deuda ya se pagó o se anuló, o si el cliente pausó los avisos. */
   private async staleReason(n: {
+    businessId: string;
+    channel: string;
+    recipient: string | null;
+    subject: string | null;
     debtId: string | null;
     customerId: string | null;
     template: string;
   }) {
+    if (n.channel === 'WHATSAPP') {
+      if (!(await this.allowsWhatsApp(n.businessId, n.template)))
+        return 'Revisá el plan, el número vinculado y la plantilla aprobada en Meta';
+      if (n.customerId) {
+        const customer = await this.prisma.customer.findFirst({
+          where: { id: n.customerId, businessId: n.businessId },
+          select: { phone: true },
+        });
+        if (!customer || toWhatsAppNumber(customer.phone) !== n.recipient)
+          return 'Cambió el destinatario';
+      }
+    }
     if (
       !n.debtId ||
       !['recordatorio_vencimiento', 'saldo_vencido'].includes(n.template)
     )
       return null;
     const debt = await this.prisma.debt.findUnique({
-      where: { id: n.debtId },
-      select: { status: true, customer: { select: { remindersPaused: true } } },
+      where: { id: n.debtId, businessId: n.businessId },
+      select: {
+        status: true,
+        expectedCents: true,
+        paidCents: true,
+        customer: { select: { remindersPaused: true } },
+      },
     });
     if (!debt || debt.status === 'PAID' || debt.status === 'CANCELED')
       return 'La deuda ya no está abierta';
     if (debt.customer.remindersPaused)
       return 'Recordatorios pausados para este cliente';
+    const params = JSON.parse(n.subject ?? '[]') as string[];
+    if (
+      params[n.template === 'saldo_vencido' ? 2 : 3] !==
+      money(debt.expectedCents - debt.paidCents)
+    )
+      return 'El saldo cambió desde que se preparó el aviso';
     return null;
   }
 

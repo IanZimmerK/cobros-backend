@@ -49,10 +49,22 @@ export class PlanLimitsService {
   async assertCanCreate(businessId: string, entity: LimitedEntity) {
     const sub = await this.prisma.businessSubscription.findUniqueOrThrow({
       where: { businessId },
-      include: { plan: true },
+      include: { plan: true, scheduledPlan: true },
     });
     const used = (await this.usage(businessId))[entity];
     const max = limitOf(sub.plan, entity);
+    if (
+      sub.scheduledPlan &&
+      limitOf(sub.scheduledPlan, entity) < max &&
+      used >= limitOf(sub.scheduledPlan, entity)
+    )
+      throw new ForbiddenException(
+        'El plan programado ' +
+          sub.scheduledPlan.name +
+          ' admite hasta ' +
+          limitOf(sub.scheduledPlan, entity) +
+          ' usuarios. Deshacé el cambio para agregar más.',
+      );
     if (used >= max) {
       throw new ForbiddenException(
         `Tu plan ${sub.plan.name} permite hasta ${max} ${LABELS[entity]}. Mejorá tu plan para agregar más.`,
