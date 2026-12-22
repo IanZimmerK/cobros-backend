@@ -31,6 +31,7 @@ describe('Criterios de aceptación de la base', () => {
       monthlyPriceCents: 2500000,
       maxMembers: 3,
       features: ['online_payments'],
+      whatsappMode: 'plataforma',
     });
     await http()
       .post('/api/plans/quote')
